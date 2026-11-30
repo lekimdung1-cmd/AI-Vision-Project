@@ -14,7 +14,7 @@ pose:
   # yolo11m-pose.pt  → Trung bình   (~52MB, ~3GB VRAM)
   # yolo11l-pose.pt  → Lớn          (~110MB, ~4GB VRAM) ← Giới hạn
   # yolo11x-pose.pt  → Lớn nhất     (~190MB, ~6GB VRAM) ← Vượt giới hạn
-  confidence: 0.5           # Ngưỡng confidence tối thiểu để chấp nhận detection
+  confidence: 0.35          # Ngưỡng confidence tối thiểu (giảm xuống 0.35 để không mất dấu người nằm sàn)
   iou: 0.45                 # Intersection over Union threshold cho NMS
   
 # ── Person Tracking ──────────────────────────────────────────
@@ -88,7 +88,7 @@ state_machine:
   
   # POSSIBLE_FALL → FALL_CONFIRMED
   fall_confirm_threshold: 0.70     # Fused score cho FALL_CONFIRMED
-  fall_confirm_dwell_time: 1.0     # Phải duy trì bao nhiêu giây (giảm false positive)
+  fall_confirm_dwell_time: 0.5     # Phải duy trì bao nhiêu giây (0.5s ~ 15 frames để bắt kịp cú ngã nhanh)
   
   # FALL_CONFIRMED → RECOVERING
   recovery_motion_threshold: 0.1   # Nếu có chuyển động đáng kể → RECOVERING
