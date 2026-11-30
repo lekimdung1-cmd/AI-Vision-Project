@@ -1,0 +1,284 @@
+"""Huấn luyện & so sánh mô hình Fall Detection: Random Forest vs PyTorch LSTM.
+
+Đầu vào: `datasets/fall_detection/processed/fall_sequences.npz`
+Đầu ra:
+  - `models/fall_detection/fall_rf.pkl`
+  - `models/fall_detection/fall_lstm.pth`
+  - `reports/fall_detection/training_report.json` (so sánh cả window-level và video-level trên Subject 3)
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import defaultdict
+import json
+from pathlib import Path
+import random
+import sys
+import numpy as np
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from src.common.config import resolve_path
+
+
+def set_seed(seed: int) -> None:
+    """Cố định random seed để tái lập kết quả."""
+    random.seed(seed)
+    np.random.seed(seed)
+    import torch
+
+    torch.manual_seed(seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(seed)
+
+
+def aggregate_window_features(X: np.ndarray) -> np.ndarray:
+    """Biến đổi chuỗi `(N, T, F)` thành vector thống kê `(N, 5*F)` cho Random Forest."""
+    if len(X) == 0:
+        return np.zeros((0, 40), dtype=np.float32)
+    mean_f = np.mean(X, axis=1)
+    std_f = np.std(X, axis=1)
+    min_f = np.min(X, axis=1)
+    max_f = np.max(X, axis=1)
+    delta_f = X[:, -1, :] - X[:, 0, :]
+    return np.concatenate([mean_f, std_f, min_f, max_f, delta_f], axis=1).astype(np.float32)
+
+
+def compute_binary_metrics(y_true: np.ndarray, y_pred: np.ndarray) -> dict[str, object]:
+    """Tính Accuracy, Precision, Recall, F1 và Confusion Matrix."""
+    from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, precision_score, recall_score
+
+    cm = confusion_matrix(y_true, y_pred, labels=[0, 1])
+    tn, fp, fn, tp = [int(v) for v in cm.ravel()]
+    return {
+        "accuracy": round(float(accuracy_score(y_true, y_pred)), 4),
+        "precision": round(float(precision_score(y_true, y_pred, zero_division=0)), 4),
+        "recall": round(float(recall_score(y_true, y_pred, zero_division=0)), 4),
+        "f1_score": round(float(f1_score(y_true, y_pred, zero_division=0)), 4),
+        "confusion_matrix": {"tp": tp, "fp": fp, "tn": tn, "fn": fn},
+        "missed_fall_rate": round(fn / (tp + fn), 4) if (tp + fn) > 0 else 0.0,
+    }
+
+
+def evaluate_video_level(
+    probs: np.ndarray,
+    video_ids: np.ndarray,
+    prob_threshold: float = 0.5,
+    min_consecutive_windows: int = 2,
+) -> dict[str, object]:
+    """Gom xác suất theo từng video và xác nhận Fall nếu có >= N cửa sổ liên tiếp vượt ngưỡng."""
+    grouped: dict[str, list[float]] = defaultdict(list)
+    for prob, vid in zip(probs, video_ids):
+        grouped[str(vid)].append(float(prob))
+
+    y_true: list[int] = []
+    y_pred: list[int] = []
+    for vid, p_list in sorted(grouped.items()):
+        true_label = 1 if "/Fall/" in vid else 0
+        streak = 0
+        pred_label = 0
+        for p in p_list:
+            if p >= prob_threshold:
+                streak += 1
+                if streak >= min_consecutive_windows:
+                    pred_label = 1
+                    break
+            else:
+                streak = 0
+        y_true.append(true_label)
+        y_pred.append(pred_label)
+
+    return compute_binary_metrics(np.asarray(y_true), np.asarray(y_pred))
+
+
+def build_lstm_model(input_dim: int, hidden_dim: int, num_layers: int):
+    import torch.nn as nn
+
+    class FallLSTM(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.lstm = nn.LSTM(
+                input_size=input_dim,
+                hidden_size=hidden_dim,
+                num_layers=num_layers,
+                batch_first=True,
+                dropout=0.2 if num_layers > 1 else 0.0,
+            )
+            self.head = nn.Sequential(
+                nn.Linear(hidden_dim, 32),
+                nn.ReLU(),
+                nn.Dropout(0.2),
+                nn.Linear(32, 1),
+            )
+
+        def forward(self, x):
+            out, _ = self.lstm(x)
+            return self.head(out[:, -1, :]).squeeze(-1)
+
+    return FallLSTM()
+
+
+def train_lstm(
+    X_train: np.ndarray,
+    y_train: np.ndarray,
+    X_val: np.ndarray,
+    y_val: np.ndarray,
+    epochs: int,
+    batch_size: int,
+    lr: float,
+    hidden_dim: int,
+    save_path: Path,
+):
+    """Huấn luyện PyTorch LSTM với Early Stopping và lưu checkpoint tốt nhất."""
+    import torch
+    import torch.nn as nn
+    from torch.utils.data import DataLoader, TensorDataset
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    model = build_lstm_model(X_train.shape[2], hidden_dim=hidden_dim, num_layers=2).to(device)
+
+    pos = max(float(np.sum(y_train == 1)), 1.0)
+    neg = max(float(np.sum(y_train == 0)), 1.0)
+    pos_weight = torch.tensor([neg / pos], dtype=torch.float32, device=device)
+
+    criterion = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
+    optimizer = torch.optim.Adam(model.parameters(), lr=lr)
+
+    train_loader = DataLoader(
+        TensorDataset(torch.from_numpy(X_train), torch.from_numpy(y_train.astype(np.float32))),
+        batch_size=batch_size,
+        shuffle=True,
+    )
+
+    best_val_loss = float("inf")
+    patience = 6
+    patience_counter = 0
+
+    for epoch in range(1, epochs + 1):
+        model.train()
+        train_loss = 0.0
+        for bx, by in train_loader:
+            bx, by = bx.to(device), by.to(device)
+            optimizer.zero_grad()
+            logits = model(bx)
+            loss = criterion(logits, by)
+            loss.backward()
+            optimizer.step()
+            train_loss += float(loss.item()) * len(bx)
+        train_loss /= max(len(X_train), 1)
+
+        model.eval()
+        with torch.no_grad():
+            vx = torch.from_numpy(X_val).to(device)
+            vy = torch.from_numpy(y_val.astype(np.float32)).to(device)
+            val_loss = float(criterion(model(vx), vy).item())
+
+        print(f"[LSTM Epoch {epoch:02d}/{epochs}] train_loss={train_loss:.4f} val_loss={val_loss:.4f}")
+        if val_loss < best_val_loss:
+            best_val_loss = val_loss
+            patience_counter = 0
+            torch.save(
+                {"state_dict": model.state_dict(), "input_dim": X_train.shape[2], "hidden_dim": hidden_dim},
+                save_path,
+            )
+        else:
+            patience_counter += 1
+            if patience_counter >= patience:
+                print(f"Early stopping tại epoch {epoch}.")
+                break
+
+    ckpt = torch.load(save_path, map_location=device, weights_only=True)
+    model.load_state_dict(ckpt["state_dict"])
+    model.eval()
+    return model, device
+
+
+def predict_lstm_probs(model, device, X: np.ndarray) -> np.ndarray:
+    import torch
+
+    with torch.no_grad():
+        logits = model(torch.from_numpy(X).to(device))
+        return torch.sigmoid(logits).cpu().numpy()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Huấn luyện Random Forest & LSTM cho Fall Detection.")
+    parser.add_argument("--data", default="datasets/fall_detection/processed/fall_sequences.npz")
+    parser.add_argument("--output", default="models/fall_detection")
+    parser.add_argument("--report", default="reports/fall_detection/training_report.json")
+    parser.add_argument("--epochs", type=int, default=30)
+    parser.add_argument("--batch-size", type=int, default=64)
+    parser.add_argument("--lr", type=float, default=1e-3)
+    parser.add_argument("--hidden-dim", type=int, default=64)
+    parser.add_argument("--seed", type=int, default=42)
+    args = parser.parse_args()
+
+    set_seed(args.seed)
+
+    import joblib
+    from sklearn.ensemble import RandomForestClassifier
+
+    data_path = resolve_path(args.data)
+    if not data_path.exists():
+        raise FileNotFoundError(f"Không tìm thấy dữ liệu: {data_path}. Hãy chạy extract_pose_dataset.py trước.")
+
+    out_dir = resolve_path(args.output)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    report_path = resolve_path(args.report)
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+
+    npz = np.load(data_path, allow_pickle=False)
+    X_train, y_train = npz["X_train"], npz["y_train"]
+    X_val, y_val = npz["X_val"], npz["y_val"]
+    X_test, y_test, vid_test = npz["X_test"], npz["y_test"], npz["vid_test"]
+
+    # 1. Random Forest trên thống kê cửa sổ thời gian
+    rf = RandomForestClassifier(
+        n_estimators=200, max_depth=12, class_weight="balanced", random_state=args.seed, n_jobs=-1
+    )
+    rf.fit(aggregate_window_features(X_train), y_train)
+    joblib.dump(rf, out_dir / "fall_rf.pkl")
+
+    rf_test_probs = rf.predict_proba(aggregate_window_features(X_test))[:, 1]
+    rf_window_metrics = compute_binary_metrics(y_test, (rf_test_probs >= 0.5).astype(int))
+    rf_video_metrics = evaluate_video_level(rf_test_probs, vid_test, prob_threshold=0.5, min_consecutive_windows=2)
+
+    # 2. PyTorch LSTM trên chuỗi thời gian (N, seq_len, 8)
+    lstm_path = out_dir / "fall_lstm.pth"
+    lstm_model, device = train_lstm(
+        X_train, y_train, X_val, y_val,
+        epochs=args.epochs, batch_size=args.batch_size, lr=args.lr,
+        hidden_dim=args.hidden_dim, save_path=lstm_path,
+    )
+    lstm_test_probs = predict_lstm_probs(lstm_model, device, X_test)
+    lstm_window_metrics = compute_binary_metrics(y_test, (lstm_test_probs >= 0.5).astype(int))
+    lstm_video_metrics = evaluate_video_level(lstm_test_probs, vid_test, prob_threshold=0.5, min_consecutive_windows=2)
+
+    report = {
+        "test_set": "Subject 3 (held-out)",
+        "baseline_geometric_video": {
+            "accuracy": 0.7907,
+            "precision": 0.8000,
+            "recall": 0.7619,
+            "f1_score": 0.7805,
+        },
+        "random_forest": {
+            "window_level": rf_window_metrics,
+            "video_level": rf_video_metrics,
+        },
+        "lstm": {
+            "window_level": lstm_window_metrics,
+            "video_level": lstm_video_metrics,
+        },
+    }
+    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    print("\n=== TỔNG KẾT ĐÁNH GIÁ TRÊN SUBJECT 3 (HELD-OUT) ===")
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
