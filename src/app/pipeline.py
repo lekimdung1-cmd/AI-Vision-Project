@@ -18,6 +18,51 @@ from src.fall_detection.geometric_scorer import GeometricScorer
 from src.fall_detection.state_machine import FallState, FallStateMachine
 
 
+COCO_SKELETON: tuple[tuple[int, int], ...] = (
+    (0, 1), (0, 2), (1, 3), (2, 4),
+    (5, 6), (5, 7), (7, 9), (6, 8), (8, 10),
+    (5, 11), (6, 12), (11, 12),
+    (11, 13), (13, 15), (12, 14), (14, 16),
+)
+
+HAND_CONNECTIONS: tuple[tuple[int, int], ...] = (
+    (0, 1), (1, 2), (2, 3), (3, 4),
+    (0, 5), (5, 6), (6, 7), (7, 8),
+    (0, 9), (9, 10), (10, 11), (11, 12),
+    (0, 13), (13, 14), (14, 15), (15, 16),
+    (0, 17), (17, 18), (18, 19), (19, 20),
+    (5, 9), (9, 13), (13, 17),
+)
+
+
+def _draw_body_pose(frame: np.ndarray, keypoints: np.ndarray, min_conf: float = 0.3) -> None:
+    """Vẽ 17 điểm khớp cơ thể (COCO) và đường nối xương lên frame."""
+    import cv2
+
+    for a, b in COCO_SKELETON:
+        if keypoints[a, 2] >= min_conf and keypoints[b, 2] >= min_conf:
+            pt_a = (int(keypoints[a, 0]), int(keypoints[a, 1]))
+            pt_b = (int(keypoints[b, 0]), int(keypoints[b, 1]))
+            cv2.line(frame, pt_a, pt_b, (255, 255, 0), 2)
+
+    for idx in range(len(keypoints)):
+        if keypoints[idx, 2] >= min_conf:
+            cx, cy = int(keypoints[idx, 0]), int(keypoints[idx, 1])
+            cv2.circle(frame, (cx, cy), 4, (0, 255, 255), -1)
+
+
+def _draw_hand_landmarks(frame: np.ndarray, landmarks: np.ndarray) -> None:
+    """Vẽ 21 điểm khớp bàn tay (MediaPipe) và đường nối ngón tay lên frame."""
+    import cv2
+
+    h, w = frame.shape[:2]
+    pts = [(int(lm[0] * w), int(lm[1] * h)) for lm in landmarks]
+    for a, b in HAND_CONNECTIONS:
+        cv2.line(frame, pts[a], pts[b], (0, 200, 255), 2)
+    for px, py in pts:
+        cv2.circle(frame, (px, py), 4, (0, 255, 0), -1)
+
+
 @dataclass
 class _TrackHistory:
     """Lưu lịch sử frame trước của từng `track_id` để tính vận tốc."""
@@ -308,6 +353,11 @@ class VisionPipeline:
 
             x1, y1, x2, y2 = [int(v) for v in person.bbox]
             color = (0, 0, 255) if state == FallState.FALL_CONFIRMED else (0, 255, 0)
+            _draw_body_pose(
+                frame,
+                person.keypoints,
+                min_conf=self._fall_extractor.min_keypoint_confidence,
+            )
             cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
             cv2.putText(
                 frame,
@@ -333,6 +383,7 @@ class VisionPipeline:
             self._emergency_monitor.reset()
 
         for idx, hand in enumerate(hands):
+            _draw_hand_landmarks(frame, hand.landmarks)
             feats = self._gesture_extractor.extract(hand.landmarks)
             pred = self._gesture_classifier.predict(feats)
             if self._emergency_monitor is not None:
