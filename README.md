@@ -113,21 +113,18 @@ AI-Vision-Project/
 ├── datasets/                   # Dữ liệu (không commit lên Git)
 │   ├── fall_detection/
 │   └── hand_gesture/
-├── references/
-│   └── upstream/               # Repository tham khảo (không sửa)
 ├── models/                     # Model checkpoints (không commit lên Git)
 │   ├── fall_detection/
 │   └── hand_gesture/
 ├── src/                        # Source code chính
 │   ├── common/                 # Utilities dùng chung
-│   ├── camera/                 # Video input adapter
+│   ├── camera/                 # Video input adapter (file, webcam, RTSP)
 │   ├── fall_detection/         # Fall detection pipeline
 │   ├── hand_gesture/           # Hand gesture pipeline
-│   ├── alerts/                 # Alert manager
-│   └── app/                    # Main application
+│   ├── alerts/                 # Alert manager & Telegram notifier
+│   └── app/                    # CLI (main.py), Pipeline & Web UI (ui.py)
 ├── scripts/                    # Training, evaluation, setup scripts
-├── notebooks/                  # Jupyter notebooks khám phá
-├── tests/                      # Unit và integration tests
+├── tests/                      # Unit tests (12/12 passed)
 ├── outputs/                    # Kết quả (annotated videos, events)
 ├── reports/                    # Báo cáo đánh giá
 ├── docs/                       # Tài liệu dự án
@@ -184,14 +181,14 @@ python src/app/main.py --input 0 --mode both             # Chạy webcam (Window
 
 | Milestone | Nội dung | Trạng thái |
 |-----------|----------|-----------|
-| M1 | Research & Environment Setup | ✅ Đang thực hiện |
-| M2 | Dataset Preparation | 🔲 Chờ |
-| M3 | Hand Gesture Module | 🔲 Chờ |
-| M4 | Fall Detection Module | 🔲 Chờ |
-| M5 | Ubuntu VM Training | 🔲 Chờ VM |
-| M6 | Integration & Deployment | 🔲 Chờ |
+| M1 | Research & Environment Setup | ✅ Hoàn thành |
+| M2 | Dataset Preparation | ✅ Hoàn thành (GMDCSA-24 & HaGRID) |
+| M3 | Hand Gesture Module | ✅ Hoàn thành (`89.05%` Macro F1) |
+| M4 | Fall Detection Module | ✅ Hoàn thành (`93.02%` F1) |
+| M5 | Ubuntu VM Training | ✅ Hoàn thành (trên Ubuntu CPU VM) |
+| M6 | Integration & Deployment | ✅ Hoàn thành (CLI + Web UI + Telegram + RTSP) |
 
-Xem chi tiết: [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md)
+Xem chi tiết: [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md) | [`docs/EXECUTIVE_REPORT.md`](docs/EXECUTIVE_REPORT.md)
 
 ---
 
@@ -199,6 +196,7 @@ Xem chi tiết: [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md)
 
 | File | Mô tả |
 |------|-------|
+| [`docs/EXECUTIVE_REPORT.md`](docs/EXECUTIVE_REPORT.md) | **Báo cáo tổng kết & đánh giá (dành cho sếp/người hướng dẫn)** |
 | [`docs/PROJECT_OVERVIEW.md`](docs/PROJECT_OVERVIEW.md) | Tổng quan dự án |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Kiến trúc hệ thống |
 | [`docs/IMPLEMENTATION_PLAN.md`](docs/IMPLEMENTATION_PLAN.md) | Lộ trình 6 milestone |

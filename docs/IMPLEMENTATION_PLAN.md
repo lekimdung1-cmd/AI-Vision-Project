@@ -8,16 +8,16 @@
 
 ## Trạng thái hiện tại
 
-| Milestone | Tên | Trạng thái | Ngày bắt đầu |
-|-----------|-----|-----------|--------------|
-| M1 | Research & Environment | ✅ Research xong (Hoãn cài AI nặng trên Windows) | 2026-11-30 |
-| **M2** | Dataset Preparation & Core Logic | 🔄 Đang thực hiện (Code & Dataset Engineering) | 2026-11-30 |
-| M3 | Hand Gesture Module | ⏳ Chờ môi trường thực thi / M2 | — |
-| M4 | Fall Detection Module | ⏳ Chờ môi trường thực thi / M2 | — |
-| M5 | Ubuntu VM Training | ⏳ Chờ cấp phát VM | — |
-| M6 | Integration & Deployment | ⏳ Chờ M3+M4+M5 | — |
+| Milestone | Tên | Trạng thái | Ngày hoàn thành |
+|-----------|-----|-----------|-----------------|
+| M1 | Research & Environment | ✅ Hoàn thành | 2026-11-30 |
+| M2 | Dataset Preparation & Core Logic | ✅ Hoàn thành (GMDCSA-24 & HaGRID) | 2026-11-30 |
+| M3 | Hand Gesture Module | ✅ Hoàn thành (`89.05%` Macro F1) | 2026-11-30 |
+| M4 | Fall Detection Module | ✅ Hoàn thành (`93.02%` F1) | 2026-11-30 |
+| M5 | Ubuntu VM Training | ✅ Hoàn thành | 2026-11-30 |
+| M6 | Integration & Deployment | ✅ Hoàn thành (CLI + Streamlit UI + Telegram + RTSP) | 2026-11-30 |
 
-> 📌 **Chiến lược cập nhật**: Tạm hoãn cài PyTorch/CUDA/YOLO/TensorFlow trên Windows. Tập trung hoàn thiện source code portable (chạy được cả Windows và Ubuntu), logic xử lý, dataset pipeline, và unit tests; việc cài đặt nặng và huấn luyện chính thức sẽ thực hiện trên **Ubuntu GPU VM** sau khi kiểm tra cấu hình thực tế của VM.
+> 📌 **Tổng kết**: Toàn bộ 6 milestone đã hoàn thành. Báo cáo tổng hợp số liệu kiểm chứng thực tế xem tại [`docs/EXECUTIVE_REPORT.md`](EXECUTIVE_REPORT.md).
 
 ---
 

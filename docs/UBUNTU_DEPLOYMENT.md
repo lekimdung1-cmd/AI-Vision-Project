@@ -1,8 +1,8 @@
 # docs/UBUNTU_DEPLOYMENT.md
 # Hướng dẫn Triển khai trên Ubuntu GPU Server
 
-> **TRẠNG THÁI**: Chờ VM Ubuntu được cấp phát.
-> Tài liệu này sẽ được cập nhật sau khi nhận thông tin VM.
+> **TRẠNG THÁI**: Đã hoàn tất kiểm tra và huấn luyện trên Ubuntu VM (`Ubuntu 26.04.1 LTS`, `i7-14700 4 vCPU`, `15 GiB RAM`, CPU-only).
+> Tài liệu này giữ làm hướng dẫn triển khai cho các máy Ubuntu Server tiếp theo (có hoặc không có GPU).
 
 ---
 
