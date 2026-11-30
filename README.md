@@ -136,44 +136,6 @@ AI-Vision-Project/
 
 ---
 
-## 📦 Di chuyển dự án sang máy khác (Windows / Ubuntu)
-
-**Có thể copy toàn bộ dự án sang bất kỳ máy nào khác (Windows, Ubuntu, macOS) để chạy hoặc tiếp tục train.**
-
-### Những gì ĐƯỢC copy & chạy độc lập
-1. **Source code, cấu hình, scripts, docs**: Lấy qua `git clone https://github.com/lekimdung1-cmd/AI-Vision-Project.git` (hoặc copy thư mục dự án).
-2. **Thư mục `models/` và file weights `yolo11n-pose.pt`**:
-   - `models/fall_detection/fall_rf.pkl` (93.02% F1) và `fall_lstm.pth`
-   - `models/hand_gesture/gesture_mlp.pkl` (89.05% Macro F1), `gesture_rf.pkl`, `label_encoder.pkl`, `feature_scaler.pkl`, `hand_landmarker.task`
-   - `yolo11n-pose.pt`
-   *(Các file model này hoàn toàn độc lập với máy ảo, copy sang Windows hay Ubuntu khác đều nạp và chạy trực tiếp.)*
-3. **Báo cáo & dữ liệu đã xử lý** (nếu cần): `reports/` và `datasets/*/processed/`.
-4. **Cấu hình riêng (`.env`)**: Tự tạo lại từ `.env.example` trên máy mới (điền `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` nếu bật cảnh báo Telegram).
-
-### Những gì KHÔNG ĐƯỢC copy sang máy khác
-- ❌ **Không copy thư mục `venv/`** (môi trường ảo Python gắn với OS và đường dẫn cục bộ của máy cũ). Trên máy mới, luôn tạo `venv` mới rồi chạy `pip install -r requirements.txt` (hoặc `requirements-ubuntu.txt` trên Linux).
-- ❌ **Không copy thư mục hệ thống bên ngoài dự án** (như `/opt/pcvs-demo` hay `/opt/vvs-admin`).
-
-### Lệnh cài đặt & chạy nhanh trên máy mới
-```bash
-# 1. Lấy code + tạo venv mới
-git clone https://github.com/lekimdung1-cmd/AI-Vision-Project.git
-cd AI-Vision-Project
-python -m venv venv
-# Windows: venv\Scripts\activate  |  Linux: source venv/bin/activate
-pip install -r requirements.txt
-
-# 2. Copy thư mục models/ và yolo11n-pose.pt từ máy cũ vào thư mục dự án
-# (Ví dụ từ PowerShell Windows lấy từ VM):
-# scp -P 3322 -r hoapnn@14.241.123.56:~/AI-Vision-Project/models .
-# scp -P 3322 hoapnn@14.241.123.56:~/AI-Vision-Project/yolo11n-pose.pt .
-
-# 3. Chạy thử nghiệm
-pytest -v tests/
-python src/app/main.py --input 0 --mode both             # Chạy webcam (Windows/Desktop)
-# Hoặc chạy giao diện Web:
-# pip install streamlit && streamlit run src/app/ui.py
-```
 
 ---
 
