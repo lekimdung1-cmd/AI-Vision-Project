@@ -114,10 +114,11 @@ def build_dataset(
     dataset_dir: str | Path,
     output_dir: str | Path,
     config_path: str | Path,
+    caucafall_dir: str | Path | None = None,
     seq_len: int = 15,
     stride: int = 3,
 ) -> dict[str, object]:
-    """Xử lý toàn bộ GMDCSA-24 và lưu `fall_sequences.npz`."""
+    """Xử lý GMDCSA-24 (và tùy chọn CAUCAFall, đều CC BY 4.0) -> `fall_sequences.npz`."""
     fall_cfg = load_config(config_path)
     pose_cfg = fall_cfg.get("pose", {})
     track_cfg = fall_cfg.get("tracking", {})
@@ -140,8 +141,14 @@ def build_dataset(
         "val": ["Subject 4"],
         "test": ["Subject 3"],
     }
+    cauca_split_map = {
+        "train": [f"Subject.{i}" for i in range(1, 8)],
+        "val": ["Subject.8"],
+        "test": ["Subject.9", "Subject.10"],
+    }
 
     root = Path(dataset_dir)
+    cauca_root = Path(caucafall_dir) if caucafall_dir else None
     out_path = resolve_path(output_dir)
     out_path.mkdir(parents=True, exist_ok=True)
 
@@ -170,6 +177,27 @@ def build_dataset(
                     all_y.extend(ls)
                     all_vids.extend(vs)
                     print(f"[{split_name}] {subj}/{label_name}/{vid.name} ({idx}/{len(vids)}) -> {len(ws)} windows")
+
+        if cauca_root is not None and cauca_root.is_dir():
+            for subj in cauca_split_map.get(split_name, []):
+                s_dir = cauca_root / subj
+                if not s_dir.is_dir():
+                    continue
+                for action_dir in sorted(s_dir.iterdir()):
+                    if not action_dir.is_dir():
+                        continue
+                    is_fall = action_dir.name.lower().startswith("fall")
+                    label_val = 1 if is_fall else 0
+                    label_tag = "Fall" if is_fall else "ADL"
+                    vids = sorted(action_dir.glob("*.avi")) + sorted(action_dir.glob("*.mp4"))
+                    for vid in vids:
+                        ws, ls, _ = extract_video_sequences(
+                            vid, label_val, pose, extractor, scorer, seq_len=seq_len, stride=stride
+                        )
+                        all_x.extend(ws)
+                        all_y.extend(ls)
+                        all_vids.extend([f"CAUCA/{subj}/{label_tag}/{vid.name}"] * len(ws))
+                        print(f"[{split_name}] CAUCA/{subj}/{action_dir.name}/{vid.name} -> {len(ws)} windows")
 
         if all_x:
             arrays[f"X_{split_name}"] = np.stack(all_x, axis=0).astype(np.float32)
@@ -201,6 +229,7 @@ def build_dataset(
 def main() -> int:
     parser = argparse.ArgumentParser(description="Trích xuất chuỗi keypoints cho Fall Detection.")
     parser.add_argument("--dataset", required=True, help="Thư mục gốc GMDCSA-24.")
+    parser.add_argument("--caucafall", default=None, help="Thư mục gốc CAUCAFall (tùy chọn, CC BY 4.0).")
     parser.add_argument("--output", default="datasets/fall_detection/processed")
     parser.add_argument("--config", default="configs/fall_config.yaml")
     parser.add_argument("--seq-len", type=int, default=15)
@@ -208,7 +237,12 @@ def main() -> int:
     args = parser.parse_args()
 
     summary = build_dataset(
-        args.dataset, args.output, args.config, seq_len=args.seq_len, stride=args.stride
+        args.dataset,
+        args.output,
+        args.config,
+        caucafall_dir=args.caucafall,
+        seq_len=args.seq_len,
+        stride=args.stride,
     )
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     return 0

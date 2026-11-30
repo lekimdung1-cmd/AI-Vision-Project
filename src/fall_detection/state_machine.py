@@ -54,14 +54,25 @@ class FallStateMachine:
         record = self._tracks.get(track_id)
         return record.state if record is not None else FallState.NORMAL
 
-    def update(self, track_id: int, fused_score: float, timestamp: float) -> FallState:
-        """Cập nhật trạng thái cho `track_id` dựa trên `fused_score` tại `timestamp` (giây)."""
+    def update(
+        self,
+        track_id: int,
+        fused_score: float,
+        timestamp: float,
+        has_fall_motion: bool = True,
+    ) -> FallState:
+        """Cập nhật trạng thái cho `track_id` dựa trên `fused_score` tại `timestamp` (giây).
+
+        Args:
+            has_fall_motion: True nếu có dấu hiệu chuyển động rơi/gập góc gần đây.
+                Nếu False (ví dụ người đã nằm yên từ trước), không chuyển từ NORMAL sang POSSIBLE_FALL.
+        """
         record = self._tracks.setdefault(track_id, TrackStateRecord(last_seen_time=timestamp))
         record.last_seen_time = timestamp
         record.last_score = fused_score
 
         if record.state == FallState.NORMAL:
-            if fused_score >= self.possible_fall_threshold:
+            if fused_score >= self.possible_fall_threshold and has_fall_motion:
                 record.possible_fall_frames += 1
                 if record.possible_fall_start_time is None:
                     record.possible_fall_start_time = timestamp

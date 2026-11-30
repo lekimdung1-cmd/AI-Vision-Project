@@ -100,3 +100,10 @@ def test_fall_classifier_sequence_aggregation() -> None:
     agg = aggregate_sequence(seq)
     assert agg.shape == (1, 40)
     assert np.all(np.isfinite(agg))
+
+
+def test_state_machine_ignores_static_lying_without_motion() -> None:
+    sm = FallStateMachine()
+    for t in (0.0, 0.2, 0.4, 0.8, 1.5, 2.0):
+        # Điểm nằm ngang cao nhưng không có chuyển động rơi trước đó -> vẫn NORMAL
+        assert sm.update(99, 0.85, timestamp=t, has_fall_motion=False) == FallState.NORMAL

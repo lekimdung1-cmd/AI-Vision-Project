@@ -97,3 +97,45 @@ class GestureClassifier:
             confidence=confidence,
             is_unknown=(final_label == self.unknown_label) or is_unknown,
         )
+
+
+class EmergencyGestureMonitor:
+    """Theo dõi cử chỉ gọi khẩn cấp khi người dùng giữ cử chỉ liên tục đủ N giây."""
+
+    def __init__(
+        self,
+        emergency_labels: tuple[str, ...] | list[str] = ("OPEN_PALM",),
+        hold_seconds: float = 1.5,
+        min_confidence: float = 0.75,
+    ) -> None:
+        self.emergency_labels = set(emergency_labels)
+        self.hold_seconds = float(hold_seconds)
+        self.min_confidence = float(min_confidence)
+        self._hold_start: dict[int, float] = {}
+
+    def update(
+        self,
+        hand_index: int,
+        label: str,
+        confidence: float,
+        timestamp_sec: float,
+    ) -> tuple[bool, float]:
+        """Cập nhật trạng thái giữ cử chỉ khẩn cấp.
+
+        Returns:
+            `(triggered, held_duration_sec)` — `triggered=True` khi giữ đủ `hold_seconds`.
+        """
+        if label in self.emergency_labels and confidence >= self.min_confidence:
+            if hand_index not in self._hold_start:
+                self._hold_start[hand_index] = timestamp_sec
+            held = max(0.0, timestamp_sec - self._hold_start[hand_index])
+            return held >= self.hold_seconds, held
+
+        self._hold_start.pop(hand_index, None)
+        return False, 0.0
+
+    def reset(self, hand_index: int | None = None) -> None:
+        if hand_index is None:
+            self._hold_start.clear()
+        else:
+            self._hold_start.pop(hand_index, None)

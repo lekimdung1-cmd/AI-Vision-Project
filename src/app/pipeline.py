@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections import deque
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 import numpy as np
@@ -25,6 +26,7 @@ class _TrackHistory:
     prev_keypoints: np.ndarray | None = None
     prev_hip_y_norm: float | None = None
     prev_timestamp: float = 0.0
+    recent_features: deque[FallFeatures] = field(default_factory=lambda: deque(maxlen=15))
 
 
 class VisionPipeline:
@@ -74,6 +76,7 @@ class VisionPipeline:
         self._hand_landmarker = None
         self._gesture_extractor = None
         self._gesture_classifier = None
+        self._emergency_monitor = None
 
         if mode in ("fall", "both"):
             self._init_fall_module()
@@ -115,7 +118,7 @@ class VisionPipeline:
 
     def _init_gesture_module(self) -> None:
         from src.hand_gesture.feature_extractor import GestureFeatureExtractor
-        from src.hand_gesture.gesture_classifier import GestureClassifier
+        from src.hand_gesture.gesture_classifier import EmergencyGestureMonitor, GestureClassifier
         from src.hand_gesture.hand_landmarker import HandLandmarkerWrapper
 
         mp_cfg = self.gesture_cfg.get("mediapipe", {})
@@ -146,6 +149,13 @@ class VisionPipeline:
             unknown_label=str(self.gesture_cfg.get("gestures", {}).get("unknown_label", "UNKNOWN")),
             smoothing_window=int(smooth_cfg.get("window_size", 5)),
         )
+        em_cfg = self.gesture_cfg.get("emergency", {})
+        if bool(em_cfg.get("enabled", True)):
+            self._emergency_monitor = EmergencyGestureMonitor(
+                emergency_labels=em_cfg.get("labels", ["OPEN_PALM"]),
+                hold_seconds=float(em_cfg.get("hold_seconds", 1.5)),
+                min_confidence=float(em_cfg.get("min_confidence", 0.75)),
+            )
 
     def run(
         self,
@@ -239,6 +249,17 @@ class VisionPipeline:
             hist.prev_keypoints = person.keypoints
             hist.prev_hip_y_norm = hip_y
             hist.prev_timestamp = timestamp
+            hist.recent_features.append(feats)
+
+            has_fall_motion = any(
+                f.valid
+                and (
+                    f.vertical_velocity >= 0.15
+                    or f.angular_velocity >= 25.0
+                    or f.motion_magnitude >= 0.012
+                )
+                for f in hist.recent_features
+            )
 
             geo_score = self._geo_scorer.score(feats)
             ml_prob = (
@@ -254,7 +275,9 @@ class VisionPipeline:
             else:
                 score = geo_score
 
-            state = self._state_machine.update(person.track_id, score, timestamp)
+            state = self._state_machine.update(
+                person.track_id, score, timestamp, has_fall_motion=has_fall_motion
+            )
 
             if state == FallState.FALL_CONFIRMED and self.alert_manager.can_trigger(
                 "FALL_CONFIRMED", person_id=person.track_id
@@ -301,15 +324,34 @@ class VisionPipeline:
         assert self._gesture_classifier is not None
 
         hands = self._hand_landmarker.detect(frame)
+        if not hands and self._emergency_monitor is not None:
+            self._emergency_monitor.reset()
+
         for idx, hand in enumerate(hands):
             feats = self._gesture_extractor.extract(hand.landmarks)
             pred = self._gesture_classifier.predict(feats)
-            if not pred.is_unknown:
-                self.alert_manager.record_event(
-                    event_type="GESTURE_DETECTED",
-                    confidence=pred.confidence,
-                    metadata={"label": pred.label, "handedness": hand.handedness},
+            if self._emergency_monitor is not None:
+                triggered, held = self._emergency_monitor.update(
+                    idx, pred.label, pred.confidence, timestamp
                 )
+                if triggered and self.alert_manager.can_trigger("EMERGENCY_GESTURE", person_id=idx):
+                    evidence_path = None
+                    if self._save_evidence:
+                        self._evidence_dir.mkdir(parents=True, exist_ok=True)
+                        img_file = self._evidence_dir / f"emergency_hand{idx}_{int(timestamp * 1000)}.jpg"
+                        cv2.imwrite(str(img_file), frame)
+                        evidence_path = str(img_file)
+                    self.alert_manager.record_event(
+                        event_type="EMERGENCY_GESTURE",
+                        confidence=pred.confidence,
+                        person_id=idx,
+                        evidence_path=evidence_path,
+                        metadata={
+                            "label": pred.label,
+                            "handedness": hand.handedness,
+                            "held_seconds": round(held, 2),
+                        },
+                    )
             cv2.putText(
                 frame,
                 f"Hand {idx}: {pred.label} ({pred.confidence:.2f})",

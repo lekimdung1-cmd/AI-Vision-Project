@@ -106,3 +106,10 @@ training:
   # Khuyến nghị: by_subject → không data leakage
   
   random_seed: 42
+
+# ── Emergency Gesture Call ───────────────────────────────────
+emergency:
+  enabled: true
+  labels: ["OPEN_PALM"]      # Cử chỉ kích hoạt gọi khẩn cấp
+  hold_seconds: 1.5          # Phải giữ liên tục >= 1.5s để tránh vẫy tay nhầm
+  min_confidence: 0.75

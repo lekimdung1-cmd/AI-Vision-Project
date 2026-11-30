@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 from src.hand_gesture.feature_extractor import GestureFeatureExtractor
-from src.hand_gesture.gesture_classifier import TemporalSmoother
+from src.hand_gesture.gesture_classifier import EmergencyGestureMonitor, TemporalSmoother
 from src.hand_gesture.normalizer import LandmarkNormalizer
 
 
@@ -62,3 +62,16 @@ def test_temporal_smoother_majority_vote() -> None:
     for label in ("THUMBS_UP", "THUMBS_UP", "OPEN_PALM", "THUMBS_UP", "UNKNOWN"):
         out = smoother.update(label)
     assert out == "THUMBS_UP"
+
+
+def test_emergency_gesture_monitor_requires_hold() -> None:
+    mon = EmergencyGestureMonitor(emergency_labels=["OPEN_PALM"], hold_seconds=1.5, min_confidence=0.75)
+    assert mon.update(0, "OPEN_PALM", 0.90, 0.0) == (False, 0.0)
+    assert mon.update(0, "OPEN_PALM", 0.90, 1.0) == (False, 1.0)
+    triggered, held = mon.update(0, "OPEN_PALM", 0.90, 1.6)
+    assert triggered is True
+    assert held >= 1.5
+
+    # Đổi sang cử chỉ khác -> reset bộ đếm
+    assert mon.update(0, "FIST", 0.95, 1.8) == (False, 0.0)
+    assert mon.update(0, "OPEN_PALM", 0.90, 2.0) == (False, 0.0)
