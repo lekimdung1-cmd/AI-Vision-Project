@@ -1,0 +1,138 @@
+# =============================================================
+# AI Vision Project – Fall Detection & Hand Gesture Recognition
+# .gitignore
+# =============================================================
+
+# ── Python ──────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# ── Virtual Environments ─────────────────────────────────────
+venv/
+env/
+.venv/
+.env/
+ENV/
+env.bak/
+venv.bak/
+
+# ── Jupyter Notebooks ────────────────────────────────────────
+.ipynb_checkpoints/
+*.ipynb_checkpoints
+
+# ── IDEs & Editors ───────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+Thumbs.db
+
+# ── Datasets (DO NOT commit raw/processed datasets) ──────────
+datasets/fall_detection/raw/
+datasets/fall_detection/processed/
+datasets/fall_detection/annotations/
+datasets/hand_gesture/raw/
+datasets/hand_gesture/processed/
+# Keep annotation schema files but not actual data
+!datasets/**/.gitkeep
+!datasets/**/schema.json
+!datasets/**/README.md
+
+# ── Model Weights & Checkpoints ──────────────────────────────
+models/**/*.pt
+models/**/*.pth
+models/**/*.pkl
+models/**/*.onnx
+models/**/*.engine
+models/**/*.bin
+models/**/*.h5
+models/**/*.keras
+# Keep directory structure
+!models/**/.gitkeep
+!models/**/README.md
+!models/**/config.yaml
+
+# ── YOLO Pretrained Downloads ────────────────────────────────
+*.pt
+!configs/*.pt
+
+# ── Outputs ──────────────────────────────────────────────────
+outputs/annotated_videos/
+outputs/events/*.json
+outputs/events/*.csv
+
+# ── Reports (generated) ──────────────────────────────────────
+reports/**/*.png
+reports/**/*.html
+# Keep markdown reports in git
+!reports/**/*.md
+
+# ── Secrets & Environment Files ──────────────────────────────
+.env
+*.env
+.env.local
+.env.production
+secrets/
+credentials/
+*.pem
+*.key
+*.crt
+*_credentials*
+*_secrets*
+
+# ── Reference Repositories (upstream clones) ─────────────────
+references/upstream/fall-detection-vision/
+references/upstream/Fall-Detection/
+references/upstream/fall-detection-ali/
+references/upstream/GestureFlow/
+references/upstream/HandGestureRecognition/
+
+# ── Logs ─────────────────────────────────────────────────────
+*.log
+logs/
+runs/
+
+# ── Temporary Files ──────────────────────────────────────────
+tmp/
+temp/
+*.tmp
+*.bak
+*.cache
+
+# ── Large Files ──────────────────────────────────────────────
+*.mp4
+*.avi
+*.mov
+*.mkv
+*.zip
+*.tar.gz
+*.tar.bz2
+
+# ── Windows ──────────────────────────────────────────────────
+desktop.ini
+$RECYCLE.BIN/
+
+# ── MediaPipe Model Files ────────────────────────────────────
+*.task

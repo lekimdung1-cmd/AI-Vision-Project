@@ -1,0 +1,84 @@
+"""Kiểm tra môi trường phát triển cục bộ hoặc server cho AI Vision System.
+
+Script này không thay đổi hệ thống; chỉ đọc thông tin Python, GPU/CUDA và
+các thư viện cốt lõi để xác nhận tính tương thích trước khi huấn luyện hoặc inference.
+"""
+
+from __future__ import annotations
+
+import importlib
+import platform
+import sys
+from typing import Optional
+
+
+CORE_PACKAGES = [
+    "torch",
+    "torchvision",
+    "cv2",
+    "ultralytics",
+    "mediapipe",
+    "sklearn",
+    "numpy",
+    "scipy",
+    "pandas",
+    "yaml",
+    "joblib",
+    "pytest",
+]
+
+
+def check_package(module_name: str) -> tuple[bool, Optional[str]]:
+    """Kiểm tra một Python package đã cài đặt hay chưa và lấy version."""
+    try:
+        mod = importlib.import_module(module_name)
+        version = getattr(mod, "__version__", "unknown")
+        return True, str(version)
+    except Exception as exc:
+        return False, str(exc)
+
+
+def main() -> int:
+    """Chạy kiểm tra toàn bộ môi trường và in báo cáo ra terminal."""
+    print("=" * 60)
+    print("  AI Vision System - Environment Audit")
+    print("=" * 60)
+    print(f"OS           : {platform.system()} {platform.release()} ({platform.machine()})")
+    print(f"Python       : {sys.version.split()[0]}")
+    print(f"Executable   : {sys.executable}")
+    print("-" * 60)
+
+    missing_count = 0
+    for pkg in CORE_PACKAGES:
+        ok, info = check_package(pkg)
+        status = "OK" if ok else "MISSING"
+        print(f"[{status:7}] {pkg:14} -> {info}")
+        if not ok:
+            missing_count += 1
+
+    print("-" * 60)
+    torch_ok, _ = check_package("torch")
+    if torch_ok:
+        import torch
+
+        cuda_avail = torch.cuda.is_available()
+        print(f"PyTorch CUDA built : {torch.version.cuda}")
+        print(f"CUDA available     : {cuda_avail}")
+        if cuda_avail:
+            count = torch.cuda.device_count()
+            print(f"GPU count          : {count}")
+            for idx in range(count):
+                props = torch.cuda.get_device_properties(idx)
+                vram_gb = props.total_memory / (1024 ** 3)
+                print(f"  GPU {idx}: {props.name} ({vram_gb:.2f} GB VRAM)")
+        else:
+            print("WARNING: PyTorch chưa nhận GPU CUDA.")
+    else:
+        print("PyTorch chưa được cài đặt trong môi trường hiện tại.")
+
+    print("=" * 60)
+    return 0 if missing_count == 0 else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

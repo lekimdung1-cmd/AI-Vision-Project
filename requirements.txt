@@ -1,0 +1,97 @@
+# =============================================================
+# requirements.txt – AI Vision System
+# =============================================================
+# 
+# HƯỚNG DẪN SỬ DỤNG:
+#   pip install -r requirements.txt
+#
+# LƯU Ý QUAN TRỌNG:
+#   1. Tạo virtual environment trước:
+#      python -m venv venv
+#      venv\Scripts\activate   (Windows)
+#      source venv/bin/activate (Linux/Mac)
+#
+#   2. PyTorch cần cài thủ công tùy CUDA version:
+#      Xem: https://pytorch.org/get-started/locally/
+#      Ví dụ CUDA 12.x: 
+#        pip install torch torchvision --index-url https://download.pytorch.org/whl/cu121
+#
+#   3. Kiểm tra CUDA sau khi cài:
+#      python -c "import torch; print(torch.cuda.is_available())"
+#
+# =============================================================
+
+# ── Core Computer Vision ──────────────────────────────────────
+# OpenCV: Image processing, video I/O
+opencv-python>=4.9.0
+
+# MediaPipe: Hand landmark detection
+# Note: Python 3.12+ yêu cầu mediapipe >= 0.10.14
+mediapipe>=0.10.14
+
+# YOLO Pose và Tracking
+# Note: Phiên bản 8.1+ để hỗ trợ YOLO11
+ultralytics>=8.1.0
+
+# ── Machine Learning ──────────────────────────────────────────
+# scikit-learn: Random Forest, MLP, metrics
+scikit-learn>=1.3.0
+
+# NumPy: Array operations
+numpy>=1.26.0
+
+# SciPy: Scientific computations
+scipy>=1.11.0
+
+# ── Deep Learning (PyTorch) ───────────────────────────────────
+# LƯU Ý: PyTorch PHẢI được cài thủ công với CUDA version phù hợp
+# torch>=2.0.0  ← Không uncomment dòng này, cài thủ công!
+# torchvision>=0.15.0  ← Tương tự
+
+# ── Data Processing ───────────────────────────────────────────
+# Pandas: Data manipulation, CSV handling
+pandas>=2.0.0
+
+# ── Visualization ─────────────────────────────────────────────
+# Matplotlib: Plotting metrics và confusion matrix
+matplotlib>=3.7.0
+
+# Seaborn: Statistical data visualization
+seaborn>=0.12.0
+
+# ── Configuration ─────────────────────────────────────────────
+# PyYAML: Đọc YAML config files
+pyyaml>=6.0
+
+# python-dotenv: Đọc .env files
+python-dotenv>=1.0.0
+
+# ── Utilities ─────────────────────────────────────────────────
+# tqdm: Progress bars
+tqdm>=4.65.0
+
+# joblib: Model serialization (save/load sklearn models)
+joblib>=1.3.0
+
+# Pillow: Image file I/O
+Pillow>=9.0.0
+
+# ── Logging & Monitoring ─────────────────────────────────────
+# coloredlogs: Colored console logging (đã có trong env)
+coloredlogs>=15.0.0
+
+# ── Testing ───────────────────────────────────────────────────
+# pytest: Unit testing framework
+pytest>=7.4.0
+
+# pytest-cov: Code coverage
+pytest-cov>=4.0.0
+
+# ── Development (optional) ───────────────────────────────────
+# black: Code formatter
+# black>=23.0.0
+
+# ── Notebook Support (optional) ──────────────────────────────
+# jupyter: Jupyter notebooks
+# jupyter>=1.0.0
+# ipykernel>=6.0.0

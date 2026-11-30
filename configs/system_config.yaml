@@ -1,0 +1,44 @@
+# configs/system_config.yaml
+# Cấu hình hệ thống chung – AI Vision System
+# 
+# Giải thích: File này chứa các tham số cấu hình chung cho toàn bộ hệ thống.
+# Thay vì hard-code, tất cả tham số được đặt ở đây để dễ điều chỉnh.
+
+# ── Project ──────────────────────────────────────────────────
+project:
+  name: "AI-Vision-System"
+  version: "0.1.0"
+  
+# ── Logging ──────────────────────────────────────────────────
+logging:
+  level: "INFO"            # DEBUG | INFO | WARNING | ERROR
+  log_to_file: true
+  log_dir: "logs"
+  max_bytes: 10485760      # 10 MB
+  backup_count: 5
+
+# ── Device ───────────────────────────────────────────────────
+device:
+  # Giải thích: "auto" sẽ tự chọn cuda nếu có, ngược lại dùng cpu
+  mode: "auto"             # auto | cpu | cuda | cuda:0
+
+# ── Camera / Video Input ──────────────────────────────────────
+camera:
+  default_index: 0
+  fps: 30
+  width: 1280
+  height: 720
+  
+# ── Frame Processing ──────────────────────────────────────────
+frame:
+  resize_width: 640       # Resize trước khi xử lý (giảm VRAM cần)
+  resize_height: 480
+
+# ── Alert System ──────────────────────────────────────────────
+alerts:
+  output_dir: "outputs/events"
+  save_evidence: true      # Lưu hình ảnh tại thời điểm cảnh báo
+  evidence_dir: "outputs/events/evidence"
+  export_format: "json"    # json | csv | both
+  cooldown_seconds: 30     # Thời gian giữa hai alert cùng loại
+  camera_id: "CAM_001"

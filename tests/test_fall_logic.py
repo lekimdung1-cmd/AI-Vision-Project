@@ -1,0 +1,87 @@
+"""Unit tests cho Fall Detection feature extraction, geometric scoring và state machine."""
+
+from __future__ import annotations
+
+import numpy as np
+
+from src.fall_detection.feature_extractor import FallFeatureExtractor
+from src.fall_detection.geometric_scorer import GeometricScorer
+from src.fall_detection.state_machine import FallState, FallStateMachine
+
+
+def _make_upright_keypoints() -> np.ndarray:
+    kp = np.zeros((17, 3), dtype=np.float32)
+    kp[:, 2] = 0.9
+    kp[5] = [300, 150, 0.9]   # Left shoulder
+    kp[6] = [340, 150, 0.9]   # Right shoulder
+    kp[11] = [305, 280, 0.9]  # Left hip
+    kp[12] = [335, 280, 0.9]  # Right hip
+    return kp
+
+
+def _make_lying_keypoints() -> np.ndarray:
+    kp = np.zeros((17, 3), dtype=np.float32)
+    kp[:, 2] = 0.9
+    kp[5] = [200, 410, 0.9]
+    kp[6] = [200, 430, 0.9]
+    kp[11] = [340, 415, 0.9]
+    kp[12] = [340, 435, 0.9]
+    return kp
+
+
+def test_fall_features_upright_vs_lying() -> None:
+    extractor = FallFeatureExtractor(min_keypoint_confidence=0.3)
+
+    upright_feats, _ = extractor.extract(
+        _make_upright_keypoints(), bbox=[280, 100, 360, 420], frame_shape=(480, 640)
+    )
+    assert upright_feats.valid
+    assert upright_feats.torso_angle < 10.0
+    assert upright_feats.aspect_ratio < 0.5
+
+    lying_feats, _ = extractor.extract(
+        _make_lying_keypoints(), bbox=[180, 390, 420, 460], frame_shape=(480, 640)
+    )
+    assert lying_feats.valid
+    assert lying_feats.torso_angle > 80.0
+    assert lying_feats.aspect_ratio > 2.0
+
+
+def test_missing_keypoints_handled_safely() -> None:
+    extractor = FallFeatureExtractor(min_keypoint_confidence=0.5)
+    kp = _make_upright_keypoints()
+    kp[:, 2] = 0.1  # Toàn bộ keypoint dưới ngưỡng tin cậy
+
+    feats, hip_y = extractor.extract(kp, bbox=[100, 100, 200, 300], frame_shape=(480, 640))
+    assert not feats.valid
+    assert hip_y is None
+
+    scorer = GeometricScorer()
+    assert scorer.score(feats) == 0.0
+
+
+def test_state_machine_requires_temporal_confirmation() -> None:
+    sm = FallStateMachine(
+        {
+            "state_machine": {
+                "possible_fall_threshold": 0.5,
+                "possible_fall_min_frames": 3,
+                "fall_confirm_threshold": 0.7,
+                "fall_confirm_dwell_time": 1.0,
+                "false_alarm_threshold": 0.3,
+                "recovery_time_threshold": 2.0,
+            }
+        }
+    )
+
+    # 1 frame điểm cao đơn lẻ -> vẫn NORMAL
+    assert sm.update(1, 0.9, timestamp=0.0) == FallState.NORMAL
+    assert sm.update(1, 0.9, timestamp=0.2) == FallState.NORMAL
+    # Frame thứ 3 -> POSSIBLE_FALL
+    assert sm.update(1, 0.9, timestamp=0.4) == FallState.POSSIBLE_FALL
+    # Duy trì đủ >= 1.0s kể từ 0.0 -> FALL_CONFIRMED
+    assert sm.update(1, 0.85, timestamp=1.1) == FallState.FALL_CONFIRMED
+    # Điểm giảm -> RECOVERING
+    assert sm.update(1, 0.2, timestamp=1.5) == FallState.RECOVERING
+    # Duy trì bình thường đủ >= 2.0s -> NORMAL
+    assert sm.update(1, 0.1, timestamp=3.6) == FallState.NORMAL

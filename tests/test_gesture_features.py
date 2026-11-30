@@ -1,0 +1,56 @@
+"""Unit tests cho Hand Gesture LandmarkNormalizer và GestureFeatureExtractor."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+from src.hand_gesture.feature_extractor import GestureFeatureExtractor
+from src.hand_gesture.normalizer import LandmarkNormalizer
+
+
+def _make_sample_hand() -> np.ndarray:
+    """Tạo bàn tay giả lập 21 landmarks hợp lệ."""
+    lm = np.zeros((21, 3), dtype=np.float32)
+    lm[0] = [0.5, 0.8, 0.0]   # Wrist
+    lm[9] = [0.5, 0.6, 0.0]   # Middle MCP (ref bone = 0.2)
+    for i in range(1, 21):
+        if i != 9:
+            lm[i] = [0.4 + 0.01 * i, 0.7 - 0.02 * (i % 5), -0.01 * i]
+    return lm
+
+
+def test_normalizer_wrist_at_origin_and_scale_invariance() -> None:
+    normalizer = LandmarkNormalizer()
+    hand = _make_sample_hand()
+    norm1 = normalizer.normalize(hand)
+
+    assert np.allclose(norm1[0], [0.0, 0.0, 0.0], atol=1e-6)
+    assert np.isclose(np.linalg.norm(norm1[9, :2]), 1.0, atol=1e-5)
+
+    # Dịch chuyển + phóng đại 2.5 lần -> kết quả sau chuẩn hóa phải giống hệt
+    shifted_scaled = hand * 2.5 + np.array([10.0, -3.0, 1.0], dtype=np.float32)
+    norm2 = normalizer.normalize(shifted_scaled)
+    assert np.allclose(norm1, norm2, atol=1e-5)
+
+
+def test_normalizer_invalid_shape_and_nan() -> None:
+    normalizer = LandmarkNormalizer()
+    with pytest.raises(ValueError):
+        normalizer.normalize(np.zeros((20, 3), dtype=np.float32))
+
+    bad = _make_sample_hand()
+    bad[3, 0] = np.nan
+    with pytest.raises(ValueError):
+        normalizer.normalize(bad)
+
+
+def test_feature_extractor_78_dimensions() -> None:
+    extractor = GestureFeatureExtractor()
+    hand = _make_sample_hand()
+    feats = extractor.extract(hand)
+    names = extractor.get_feature_names()
+
+    assert feats.shape == (78,)
+    assert len(names) == 78
+    assert np.all(np.isfinite(feats))

@@ -1,0 +1,108 @@
+# configs/gesture_config.yaml
+# Cấu hình Module Hand Gesture Recognition
+#
+# Giải thích:
+#   - MediaPipe không cần GPU để chạy tốt (CPU đã đủ)
+#   - Random Forest và MLP đều nhanh hơn nhiều so với LSTM
+#   - Các threshold có thể điều chỉnh để trade-off giữa accuracy và latency
+
+# ── MediaPipe Hand Landmarker ────────────────────────────────
+mediapipe:
+  model_path: "models/hand_gesture/hand_landmarker.task"
+  # Download từ: https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task
+  
+  num_hands: 2              # Số tay phát hiện tối đa (1 hoặc 2)
+  min_hand_detection_confidence: 0.5  # Ngưỡng để bắt đầu detect
+  min_hand_presence_confidence: 0.5   # Ngưỡng để confirm hand có mặt
+  min_tracking_confidence: 0.5        # Ngưỡng để track (thay vì detect lại)
+  
+  # Giải thích 3 confidence khác nhau:
+  # detection: Lần đầu phát hiện bàn tay trong frame
+  # presence: Xác nhận bàn tay vẫn còn trong frame
+  # tracking: Theo dõi bàn tay đã phát hiện qua các frames tiếp theo
+  
+# ── Feature Engineering ──────────────────────────────────────
+features:
+  # Normalize landmarks về wrist (landmark 0) làm gốc
+  normalize_to_wrist: true
+  
+  # Reference bone để normalize scale
+  # Giải thích: Dùng khoảng cách từ wrist đến middle_mcp làm "1 unit"
+  # → Scale bàn tay to/nhỏ không ảnh hưởng đến features
+  reference_bone:
+    from_landmark: 0   # wrist
+    to_landmark: 9     # middle_mcp
+  
+  # Feature groups để include
+  use_normalized_positions: true   # 42 features (21 × x,y)
+  use_pairwise_distances: true     # 10 features
+  use_finger_angles: true          # 15 features
+  use_palm_features: true          # 11 features
+  # Total: ~78 features
+  
+# ── Classifier ───────────────────────────────────────────────
+classifier:
+  type: "random_forest"    # random_forest | mlp
+  
+  # Random Forest hyperparameters
+  random_forest:
+    n_estimators: 100      # Số cây quyết định
+    max_depth: 15          # Độ sâu tối đa (None = không giới hạn)
+    min_samples_split: 5   # Số mẫu tối thiểu để split node
+    min_samples_leaf: 2    # Số mẫu tối thiểu ở leaf node
+    random_state: 42       # Seed cho reproducibility
+    n_jobs: -1             # Dùng tất cả CPU cores để train
+  
+  # MLP hyperparameters (để so sánh)
+  mlp:
+    hidden_layer_sizes: [256, 128, 64]
+    activation: "relu"
+    solver: "adam"
+    max_iter: 500
+    random_state: 42
+    early_stopping: true
+    validation_fraction: 0.1
+    
+  # Model file paths
+  rf_model_path: "models/hand_gesture/gesture_rf.pkl"
+  mlp_model_path: "models/hand_gesture/gesture_mlp.pkl"
+  label_encoder_path: "models/hand_gesture/label_encoder.pkl"
+  scaler_path: "models/hand_gesture/feature_scaler.pkl"
+  
+# ── Gesture Labels ───────────────────────────────────────────
+gestures:
+  classes:
+    - "OPEN_PALM"
+    - "FIST"
+    - "THUMBS_UP"
+    - "POINTING"
+    - "OK_SIGN"
+  unknown_label: "UNKNOWN"
+  
+# ── Prediction Thresholds ────────────────────────────────────
+prediction:
+  confidence_threshold: 0.70    # Nếu max_probability < này → UNKNOWN
+  # Giải thích: RF trả về probability cho mỗi class
+  # Nếu không class nào > 0.70 → kết quả không chắc chắn → UNKNOWN
+  
+# ── Temporal Smoothing ───────────────────────────────────────
+smoothing:
+  enabled: true
+  window_size: 5             # Số frames để vote
+  method: "majority_vote"    # majority_vote | probability_average
+  # majority_vote: Class nào xuất hiện nhiều nhất trong N frames → winner
+  # probability_average: Average probabilities qua N frames → chọn max
+  
+# ── Training ─────────────────────────────────────────────────
+training:
+  # Lưu ý: Chỉ dùng train set để adjust hyperparameters
+  # Val set để monitor, Test set chỉ dùng 1 lần cuối cùng
+  
+  test_size: 0.15            # 15% cho test
+  val_size: 0.15             # 15% cho validation
+  # Train = 70%
+  
+  split_strategy: "by_subject"  # by_subject | by_session | random
+  # Khuyến nghị: by_subject → không data leakage
+  
+  random_seed: 42
