@@ -38,8 +38,8 @@ keypoints:
   
 # ── Temporal Buffer ──────────────────────────────────────────
 buffer:
-  sequence_length: 30       # Số frames để phân tích (1 giây ở 30fps)
-  min_frames_to_classify: 10 # Cần ít nhất bao nhiêu frames trước khi classify
+  sequence_length: 15       # Khớp với cửa sổ 15 frames đã huấn luyện fall_rf.pkl
+  min_frames_to_classify: 15
   
 # ── Feature Extraction ───────────────────────────────────────
 features:
@@ -64,13 +64,12 @@ geometric_scorer:
   
 # ── Fall Classifier ──────────────────────────────────────────
 classifier:
-  type: "rule_based"       # rule_based | random_forest | lstm
-  # Thứ tự phát triển:
+  type: "random_forest"    # rule_based | random_forest | lstm
   # Phase 1: rule_based    → Không cần training, để kiểm tra pipeline
-  # Phase 2: random_forest → Cần dataset, nhanh hơn
-  # Phase 3: lstm          → Cần dataset lớn, temporal awareness
+  # Phase 2: random_forest → Đạt 93.02% F1 trên Subject 3
+  # Phase 3: lstm          → Cần dataset lớn hơn để tránh overfit
   
-  model_path: "models/fall_detection/fall_classifier.pkl"  # RF model
+  model_path: "models/fall_detection/fall_rf.pkl"          # RF model
   lstm_path: "models/fall_detection/fall_lstm.pth"         # LSTM model
   
 # ── Evidence Fusion ──────────────────────────────────────────

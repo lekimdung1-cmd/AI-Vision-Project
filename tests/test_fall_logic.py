@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from src.fall_detection.fall_classifier import aggregate_sequence, features_to_vector
 from src.fall_detection.feature_extractor import FallFeatureExtractor
 from src.fall_detection.geometric_scorer import GeometricScorer
 from src.fall_detection.state_machine import FallState, FallStateMachine
@@ -85,3 +86,17 @@ def test_state_machine_requires_temporal_confirmation() -> None:
     assert sm.update(1, 0.2, timestamp=1.5) == FallState.RECOVERING
     # Duy trì bình thường đủ >= 2.0s -> NORMAL
     assert sm.update(1, 0.1, timestamp=3.6) == FallState.NORMAL
+
+
+def test_fall_classifier_sequence_aggregation() -> None:
+    extractor = FallFeatureExtractor(min_keypoint_confidence=0.3)
+    feats, _ = extractor.extract(
+        _make_lying_keypoints(), bbox=[180, 390, 420, 460], frame_shape=(480, 640)
+    )
+    vec = features_to_vector(feats)
+    assert vec.shape == (8,)
+
+    seq = np.stack([vec for _ in range(15)], axis=0)
+    agg = aggregate_sequence(seq)
+    assert agg.shape == (1, 40)
+    assert np.all(np.isfinite(agg))

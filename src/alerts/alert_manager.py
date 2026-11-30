@@ -36,11 +36,13 @@ class AlertManager:
         output_dir: str | Path = "outputs/events",
         camera_id: str = "CAM_001",
         cooldown_seconds: float = 30.0,
+        notifier: Any | None = None,
     ) -> None:
         self.output_dir = resolve_path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.camera_id = camera_id
         self.cooldown_seconds = float(cooldown_seconds)
+        self.notifier = notifier
         self._last_alert_time: dict[tuple[str, str | None, str], float] = {}
         self._events: list[AlertEvent] = []
 
@@ -100,6 +102,8 @@ class AlertManager:
             event_metadata=dict(metadata or {}),
         )
         self._events.append(event)
+        if self.notifier is not None:
+            self.notifier.notify_event(event)
         return event
 
     @property

@@ -8,6 +8,7 @@ from typing import Any
 import numpy as np
 
 from src.alerts.alert_manager import AlertManager
+from src.alerts.telegram_notifier import TelegramNotifier
 from src.camera.video_source import VideoSource
 from src.common.config import load_config, resolve_path
 from src.common.logger import get_logger
@@ -53,15 +54,20 @@ class VisionPipeline:
         )
 
         alerts_cfg = self.sys_cfg.get("alerts", {})
+        notifier = TelegramNotifier()
         self.alert_manager = AlertManager(
             output_dir=str(alerts_cfg.get("output_dir", "outputs/events")),
             camera_id=str(alerts_cfg.get("camera_id", "CAM_001")),
             cooldown_seconds=float(alerts_cfg.get("cooldown_seconds", 30.0)),
+            notifier=notifier if notifier.is_configured else None,
         )
+        self._save_evidence = bool(alerts_cfg.get("save_evidence", True))
+        self._evidence_dir = resolve_path(str(alerts_cfg.get("evidence_dir", "outputs/events/evidence")))
 
         self._pose_estimator = None
         self._fall_extractor = None
         self._geo_scorer = None
+        self._fall_classifier = None
         self._state_machine = None
         self._track_history: dict[int, _TrackHistory] = {}
 
@@ -94,6 +100,18 @@ class VisionPipeline:
         )
         self._geo_scorer = GeometricScorer(self.fall_cfg)
         self._state_machine = FallStateMachine(self.fall_cfg)
+
+        clf_cfg = self.fall_cfg.get("classifier", {})
+        if str(clf_cfg.get("type", "rule_based")) == "random_forest":
+            rf_path = resolve_path(str(clf_cfg.get("model_path", "models/fall_detection/fall_rf.pkl")))
+            if rf_path.exists():
+                from src.fall_detection.fall_classifier import FallClassifier
+
+                seq_len = int(self.fall_cfg.get("buffer", {}).get("sequence_length", 15))
+                self._fall_classifier = FallClassifier(rf_path, seq_len=seq_len)
+                self.logger.info("Đã nạp Random Forest FallClassifier: %s", rf_path)
+            else:
+                self.logger.warning("Không thấy %s, dùng GeometricScorer baseline.", rf_path)
 
     def _init_gesture_module(self) -> None:
         from src.hand_gesture.feature_extractor import GestureFeatureExtractor
@@ -222,15 +240,42 @@ class VisionPipeline:
             hist.prev_hip_y_norm = hip_y
             hist.prev_timestamp = timestamp
 
-            score = self._geo_scorer.score(feats)
+            geo_score = self._geo_scorer.score(feats)
+            ml_prob = (
+                self._fall_classifier.update_and_predict(person.track_id, feats)
+                if self._fall_classifier is not None
+                else None
+            )
+            if ml_prob is not None:
+                fusion_cfg = self.fall_cfg.get("fusion", {})
+                w_geo = float(fusion_cfg.get("geometric_weight", 0.4))
+                w_ml = float(fusion_cfg.get("ml_weight", 0.6))
+                score = float(np.clip(w_geo * geo_score + w_ml * ml_prob, 0.0, 1.0))
+            else:
+                score = geo_score
+
             state = self._state_machine.update(person.track_id, score, timestamp)
 
-            if state == FallState.FALL_CONFIRMED:
+            if state == FallState.FALL_CONFIRMED and self.alert_manager.can_trigger(
+                "FALL_CONFIRMED", person_id=person.track_id
+            ):
+                evidence_path = None
+                if self._save_evidence:
+                    self._evidence_dir.mkdir(parents=True, exist_ok=True)
+                    img_file = self._evidence_dir / f"fall_id{person.track_id}_{int(timestamp * 1000)}.jpg"
+                    cv2.imwrite(str(img_file), frame)
+                    evidence_path = str(img_file)
                 self.alert_manager.record_event(
                     event_type="FALL_CONFIRMED",
                     confidence=score,
                     person_id=person.track_id,
-                    metadata={"torso_angle": feats.torso_angle, "aspect_ratio": feats.aspect_ratio},
+                    evidence_path=evidence_path,
+                    metadata={
+                        "geometric_score": geo_score,
+                        "ml_probability": ml_prob,
+                        "torso_angle": feats.torso_angle,
+                        "aspect_ratio": feats.aspect_ratio,
+                    },
                 )
 
             x1, y1, x2, y2 = [int(v) for v in person.bbox]

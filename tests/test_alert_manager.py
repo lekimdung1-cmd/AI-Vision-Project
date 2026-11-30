@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from src.alerts.alert_manager import AlertManager
+from src.alerts.telegram_notifier import TelegramNotifier
 
 
 def test_alert_manager_cooldown_and_exports(tmp_path: Path) -> None:
@@ -58,3 +59,9 @@ def test_alert_manager_cooldown_and_exports(tmp_path: Path) -> None:
     with csv_path.open("r", encoding="utf-8") as fh:
         rows = list(csv.DictReader(fh))
     assert len(rows) == 3
+
+
+def test_telegram_notifier_unconfigured_safe() -> None:
+    notifier = TelegramNotifier(bot_token="", chat_id="")
+    assert not notifier.is_configured
+    assert notifier.send_message("test") is False
