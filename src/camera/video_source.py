@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import time
 from typing import Iterator
 import numpy as np
 
@@ -24,10 +25,18 @@ class VideoSource:
         source: str | int,
         target_width: int | None = None,
         target_height: int | None = None,
+        max_reconnects: int = 5,
+        reconnect_delay: float = 2.0,
     ) -> None:
         self.source = int(source) if isinstance(source, str) and source.isdigit() else source
         self.target_width = target_width
         self.target_height = target_height
+        self.max_reconnects = max(0, int(max_reconnects))
+        self.reconnect_delay = float(reconnect_delay)
+        self.is_live = isinstance(self.source, int) or (
+            isinstance(self.source, str)
+            and self.source.lower().startswith(("rtsp://", "http://", "https://"))
+        )
         self._cap = None
         self.fps: float = 30.0
 
@@ -54,16 +63,29 @@ class VideoSource:
         import cv2
 
         idx = 0
+        reconnects = 0
+        start_wall = time.monotonic()
         try:
-            while self._cap.isOpened():
+            while self._cap is not None and self._cap.isOpened():
                 ok, frame = self._cap.read()
                 if not ok or frame is None:
+                    if self.is_live and reconnects < self.max_reconnects:
+                        reconnects += 1
+                        self.close()
+                        time.sleep(self.reconnect_delay)
+                        try:
+                            self.open()
+                            continue
+                        except RuntimeError:
+                            continue
                     break
+                reconnects = 0
                 if self.target_width and self.target_height:
                     frame = cv2.resize(frame, (self.target_width, self.target_height))
+                ts = (time.monotonic() - start_wall) if self.is_live else (idx / self.fps)
                 yield FramePacket(
                     frame_index=idx,
-                    timestamp_sec=idx / self.fps,
+                    timestamp_sec=ts,
                     frame=frame,
                 )
                 idx += 1

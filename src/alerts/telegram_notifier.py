@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import threading
 from typing import Any
 import urllib.error
 import urllib.request
@@ -102,8 +103,8 @@ class TelegramNotifier:
         except (urllib.error.URLError, OSError):
             return False
 
-    def notify_event(self, event: Any) -> bool:
-        """Định dạng `AlertEvent` thành thông báo Telegram rõ ràng."""
+    def notify_event(self, event: Any, async_send: bool = True) -> bool:
+        """Định dạng `AlertEvent` thành thông báo Telegram rõ ràng (mặc định chạy nền)."""
         if not self.is_configured:
             return False
         text = (
@@ -113,6 +114,14 @@ class TelegramNotifier:
             f"- Confidence: {event.confidence:.2f}\n"
             f"- Time: {event.timestamp}"
         )
-        if getattr(event, "evidence_path", None):
-            return self.send_photo(event.evidence_path, caption=text)
-        return self.send_message(text)
+        evidence_path = getattr(event, "evidence_path", None)
+
+        def _dispatch() -> bool:
+            if evidence_path:
+                return self.send_photo(evidence_path, caption=text)
+            return self.send_message(text)
+
+        if async_send:
+            threading.Thread(target=_dispatch, daemon=True).start()
+            return True
+        return _dispatch()
