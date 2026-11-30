@@ -1,0 +1,276 @@
+"""Pipeline điều phối chính kết nối VideoSource, Fall Detection, Hand Gesture và AlertManager."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+import numpy as np
+
+from src.alerts.alert_manager import AlertManager
+from src.camera.video_source import VideoSource
+from src.common.config import load_config, resolve_path
+from src.common.logger import get_logger
+from src.fall_detection.feature_extractor import FallFeatureExtractor, FallFeatures
+from src.fall_detection.geometric_scorer import GeometricScorer
+from src.fall_detection.state_machine import FallState, FallStateMachine
+
+
+@dataclass
+class _TrackHistory:
+    """Lưu lịch sử frame trước của từng `track_id` để tính vận tốc."""
+
+    prev_features: FallFeatures | None = None
+    prev_keypoints: np.ndarray | None = None
+    prev_hip_y_norm: float | None = None
+    prev_timestamp: float = 0.0
+
+
+class VisionPipeline:
+    """Điều phối chạy Fall Detection và/hoặc Hand Gesture trên video hoặc webcam."""
+
+    def __init__(
+        self,
+        mode: str = "both",
+        system_config_path: str | Path = "configs/system_config.yaml",
+        fall_config_path: str | Path = "configs/fall_config.yaml",
+        gesture_config_path: str | Path = "configs/gesture_config.yaml",
+    ) -> None:
+        if mode not in ("fall", "gesture", "both"):
+            raise ValueError(f"Mode không hợp lệ: {mode}. Chọn 'fall', 'gesture', hoặc 'both'.")
+
+        self.mode = mode
+        self.sys_cfg: dict[str, Any] = load_config(system_config_path)
+        self.fall_cfg: dict[str, Any] = load_config(fall_config_path)
+        self.gesture_cfg: dict[str, Any] = load_config(gesture_config_path)
+
+        log_cfg = self.sys_cfg.get("logging", {})
+        self.logger = get_logger(
+            "ai_vision.pipeline",
+            level=str(log_cfg.get("level", "INFO")),
+            log_to_file=bool(log_cfg.get("log_to_file", False)),
+            log_dir=str(log_cfg.get("log_dir", "logs")),
+        )
+
+        alerts_cfg = self.sys_cfg.get("alerts", {})
+        self.alert_manager = AlertManager(
+            output_dir=str(alerts_cfg.get("output_dir", "outputs/events")),
+            camera_id=str(alerts_cfg.get("camera_id", "CAM_001")),
+            cooldown_seconds=float(alerts_cfg.get("cooldown_seconds", 30.0)),
+        )
+
+        self._pose_estimator = None
+        self._fall_extractor = None
+        self._geo_scorer = None
+        self._state_machine = None
+        self._track_history: dict[int, _TrackHistory] = {}
+
+        self._hand_landmarker = None
+        self._gesture_extractor = None
+        self._gesture_classifier = None
+
+        if mode in ("fall", "both"):
+            self._init_fall_module()
+        if mode in ("gesture", "both"):
+            self._init_gesture_module()
+
+    def _init_fall_module(self) -> None:
+        from src.fall_detection.pose_estimator import PoseEstimator
+
+        pose_cfg = self.fall_cfg.get("pose", {})
+        track_cfg = self.fall_cfg.get("tracking", {})
+        kp_cfg = self.fall_cfg.get("keypoints", {})
+        device_mode = str(self.sys_cfg.get("device", {}).get("mode", "auto"))
+
+        self._pose_estimator = PoseEstimator(
+            model_path=str(pose_cfg.get("model", "yolo11n-pose.pt")),
+            confidence=float(pose_cfg.get("confidence", 0.5)),
+            iou=float(pose_cfg.get("iou", 0.45)),
+            tracker=str(track_cfg.get("tracker", "botsort.yaml")),
+            device=device_mode,
+        )
+        self._fall_extractor = FallFeatureExtractor(
+            min_keypoint_confidence=float(kp_cfg.get("min_confidence", 0.3))
+        )
+        self._geo_scorer = GeometricScorer(self.fall_cfg)
+        self._state_machine = FallStateMachine(self.fall_cfg)
+
+    def _init_gesture_module(self) -> None:
+        from src.hand_gesture.feature_extractor import GestureFeatureExtractor
+        from src.hand_gesture.gesture_classifier import GestureClassifier
+        from src.hand_gesture.hand_landmarker import HandLandmarkerWrapper
+
+        mp_cfg = self.gesture_cfg.get("mediapipe", {})
+        clf_cfg = self.gesture_cfg.get("classifier", {})
+        pred_cfg = self.gesture_cfg.get("prediction", {})
+        smooth_cfg = self.gesture_cfg.get("smoothing", {})
+
+        self._hand_landmarker = HandLandmarkerWrapper(
+            model_path=str(mp_cfg.get("model_path", "models/hand_gesture/hand_landmarker.task")),
+            num_hands=int(mp_cfg.get("num_hands", 2)),
+            min_detection_confidence=float(mp_cfg.get("min_hand_detection_confidence", 0.5)),
+            min_presence_confidence=float(mp_cfg.get("min_hand_presence_confidence", 0.5)),
+            min_tracking_confidence=float(mp_cfg.get("min_tracking_confidence", 0.5)),
+        )
+        self._gesture_extractor = GestureFeatureExtractor()
+
+        clf_type = str(clf_cfg.get("type", "random_forest"))
+        model_key = "mlp_model_path" if clf_type == "mlp" else "rf_model_path"
+        self._gesture_classifier = GestureClassifier(
+            model_path=str(clf_cfg.get(model_key, "models/hand_gesture/gesture_rf.pkl")),
+            label_encoder_path=str(
+                clf_cfg.get("label_encoder_path", "models/hand_gesture/label_encoder.pkl")
+            ),
+            scaler_path=str(clf_cfg.get("scaler_path", "models/hand_gesture/feature_scaler.pkl"))
+            if clf_type == "mlp"
+            else None,
+            confidence_threshold=float(pred_cfg.get("confidence_threshold", 0.70)),
+            unknown_label=str(self.gesture_cfg.get("gestures", {}).get("unknown_label", "UNKNOWN")),
+            smoothing_window=int(smooth_cfg.get("window_size", 5)),
+        )
+
+    def run(
+        self,
+        source: str | int,
+        display: bool = True,
+        save_video_path: str | Path | None = None,
+    ) -> dict[str, Any]:
+        """Chạy pipeline trên video hoặc webcam và xuất báo cáo sự kiện."""
+        import cv2
+
+        frame_cfg = self.sys_cfg.get("frame", {})
+        video = VideoSource(
+            source=source,
+            target_width=frame_cfg.get("resize_width"),
+            target_height=frame_cfg.get("resize_height"),
+        )
+        video.open()
+
+        writer = None
+        if save_video_path is not None:
+            out_path = resolve_path(save_video_path)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            w = int(frame_cfg.get("resize_width") or 640)
+            h = int(frame_cfg.get("resize_height") or 480)
+            writer = cv2.VideoWriter(
+                str(out_path), cv2.VideoWriter_fourcc(*"mp4v"), video.fps, (w, h)
+            )
+
+        processed_frames = 0
+        try:
+            for pkt in video.frames():
+                annotated = pkt.frame.copy()
+                h, w = annotated.shape[:2]
+
+                if self._pose_estimator is not None:
+                    self._process_fall_frame(annotated, pkt.timestamp_sec, (h, w))
+
+                if self._hand_landmarker is not None:
+                    self._process_gesture_frame(annotated, pkt.timestamp_sec)
+
+                if writer is not None:
+                    writer.write(annotated)
+
+                if display:
+                    cv2.imshow("AI Vision System", annotated)
+                    if cv2.waitKey(1) & 0xFF == ord("q"):
+                        break
+
+                processed_frames += 1
+        finally:
+            if writer is not None:
+                writer.release()
+            if display:
+                cv2.destroyAllWindows()
+
+        json_path = self.alert_manager.export_json()
+        csv_path = self.alert_manager.export_csv()
+        return {
+            "processed_frames": processed_frames,
+            "events_count": len(self.alert_manager.events),
+            "events_json": str(json_path),
+            "events_csv": str(csv_path),
+        }
+
+    def _process_fall_frame(
+        self, frame: np.ndarray, timestamp: float, frame_shape: tuple[int, int]
+    ) -> None:
+        import cv2
+
+        assert self._pose_estimator is not None
+        assert self._fall_extractor is not None
+        assert self._geo_scorer is not None
+        assert self._state_machine is not None
+
+        persons = self._pose_estimator.track(frame)
+        for person in persons:
+            hist = self._track_history.setdefault(
+                person.track_id, _TrackHistory(prev_timestamp=timestamp)
+            )
+            dt = max(timestamp - hist.prev_timestamp, 1.0 / 30.0)
+            feats, hip_y = self._fall_extractor.extract(
+                keypoints=person.keypoints,
+                bbox=person.bbox,
+                frame_shape=frame_shape,
+                prev_features=hist.prev_features,
+                prev_keypoints=hist.prev_keypoints,
+                prev_hip_y_norm=hist.prev_hip_y_norm,
+                dt=dt,
+            )
+            hist.prev_features = feats
+            hist.prev_keypoints = person.keypoints
+            hist.prev_hip_y_norm = hip_y
+            hist.prev_timestamp = timestamp
+
+            score = self._geo_scorer.score(feats)
+            state = self._state_machine.update(person.track_id, score, timestamp)
+
+            if state == FallState.FALL_CONFIRMED:
+                self.alert_manager.record_event(
+                    event_type="FALL_CONFIRMED",
+                    confidence=score,
+                    person_id=person.track_id,
+                    metadata={"torso_angle": feats.torso_angle, "aspect_ratio": feats.aspect_ratio},
+                )
+
+            x1, y1, x2, y2 = [int(v) for v in person.bbox]
+            color = (0, 0, 255) if state == FallState.FALL_CONFIRMED else (0, 255, 0)
+            cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
+            cv2.putText(
+                frame,
+                f"ID:{person.track_id} {state.value} ({score:.2f})",
+                (x1, max(y1 - 10, 20)),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.6,
+                color,
+                2,
+            )
+
+        self._state_machine.prune_stale_tracks(timestamp)
+
+    def _process_gesture_frame(self, frame: np.ndarray, timestamp: float) -> None:
+        import cv2
+
+        assert self._hand_landmarker is not None
+        assert self._gesture_extractor is not None
+        assert self._gesture_classifier is not None
+
+        hands = self._hand_landmarker.detect(frame)
+        for idx, hand in enumerate(hands):
+            feats = self._gesture_extractor.extract(hand.landmarks)
+            pred = self._gesture_classifier.predict(feats)
+            if not pred.is_unknown:
+                self.alert_manager.record_event(
+                    event_type="GESTURE_DETECTED",
+                    confidence=pred.confidence,
+                    metadata={"label": pred.label, "handedness": hand.handedness},
+                )
+            cv2.putText(
+                frame,
+                f"Hand {idx}: {pred.label} ({pred.confidence:.2f})",
+                (10, 30 + idx * 30),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.7,
+                (255, 200, 0),
+                2,
+            )

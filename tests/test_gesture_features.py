@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from src.hand_gesture.feature_extractor import GestureFeatureExtractor
+from src.hand_gesture.gesture_classifier import TemporalSmoother
 from src.hand_gesture.normalizer import LandmarkNormalizer
 
 
@@ -54,3 +55,10 @@ def test_feature_extractor_78_dimensions() -> None:
     assert feats.shape == (78,)
     assert len(names) == 78
     assert np.all(np.isfinite(feats))
+
+
+def test_temporal_smoother_majority_vote() -> None:
+    smoother = TemporalSmoother(window_size=5)
+    for label in ("THUMBS_UP", "THUMBS_UP", "OPEN_PALM", "THUMBS_UP", "UNKNOWN"):
+        out = smoother.update(label)
+    assert out == "THUMBS_UP"
