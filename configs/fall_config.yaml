@@ -74,10 +74,10 @@ classifier:
   
 # ── Evidence Fusion ──────────────────────────────────────────
 fusion:
-  # Trọng số kết hợp Geometric Scorer và ML Classifier
+  mode: "max"              # max | weighted
+  # max: lấy max(geometric_score, ml_probability) để không bị trễ pha cửa sổ 15-frame
   geometric_weight: 0.4
   ml_weight: 0.6
-  # Nếu chỉ dùng rule_based: geometric_weight = 1.0, ml_weight = 0.0
   
 # ── State Machine ────────────────────────────────────────────
 state_machine:
