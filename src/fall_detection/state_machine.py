@@ -77,7 +77,11 @@ class FallStateMachine:
                 record.possible_fall_frames = 0
                 record.possible_fall_start_time = None
             elif fused_score >= self.fall_confirm_threshold:
-                start_t = record.possible_fall_start_time or timestamp
+                start_t = (
+                    record.possible_fall_start_time
+                    if record.possible_fall_start_time is not None
+                    else timestamp
+                )
                 if (timestamp - start_t) >= self.fall_confirm_dwell_time:
                     record.state = FallState.FALL_CONFIRMED
 
@@ -91,7 +95,11 @@ class FallStateMachine:
                 record.state = FallState.FALL_CONFIRMED
                 record.recovery_start_time = None
             elif fused_score < self.false_alarm_threshold:
-                rec_start = record.recovery_start_time or timestamp
+                rec_start = (
+                    record.recovery_start_time
+                    if record.recovery_start_time is not None
+                    else timestamp
+                )
                 if (timestamp - rec_start) >= self.recovery_time_threshold:
                     record.state = FallState.NORMAL
                     record.possible_fall_frames = 0
