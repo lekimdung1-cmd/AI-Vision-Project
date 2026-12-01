@@ -344,14 +344,13 @@ class VisionPipeline:
                     ml_prob = self._fall_classifier.update_and_predict(person.track_id, feats)
             if ml_prob is not None:
                 fusion_cfg = self.fall_cfg.get("fusion", {})
-                fusion_mode = str(fusion_cfg.get("mode", "max"))
-                if fusion_mode == "weighted":
-                    w_geo = float(fusion_cfg.get("geometric_weight", 0.4))
-                    w_ml = float(fusion_cfg.get("ml_weight", 0.6))
-                    score = float(np.clip(w_geo * geo_score + w_ml * ml_prob, 0.0, 1.0))
-                else:
-                    # "max": geo phản ứng nhanh pha đầu, ml_prob bắt các góc khuất/ngã thẳng camera
+                fusion_mode = str(fusion_cfg.get("mode", "ml_priority"))
+                if fusion_mode == "max":
                     score = float(max(geo_score, ml_prob))
+                else:
+                    w_geo = float(fusion_cfg.get("geometric_weight", 0.2))
+                    w_ml = float(fusion_cfg.get("ml_weight", 0.8))
+                    score = float(np.clip(w_geo * geo_score + w_ml * ml_prob, 0.0, 1.0))
             else:
                 score = geo_score
 
