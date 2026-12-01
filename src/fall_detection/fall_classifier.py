@@ -72,3 +72,60 @@ class FallClassifier:
         for tid in list(self._buffers.keys()):
             if tid not in active_ids:
                 del self._buffers[tid]
+
+
+class STGCNFallClassifier:
+    """Quản lý buffer chuỗi 17 keypoints theo `track_id` và suy luận bằng `fall_stgcn.pth`."""
+
+    def __init__(
+        self,
+        model_path: str | Path,
+        seq_len: int = 15,
+        min_confidence: float = 0.3,
+        device: str = "auto",
+    ) -> None:
+        import torch
+        from src.fall_detection.stgcn import FallSTGCN, normalize_skeleton_sequence
+
+        resolved = resolve_path(model_path)
+        if not resolved.exists():
+            raise FileNotFoundError(f"Không tìm thấy model ST-GCN: {resolved}")
+
+        if device == "auto":
+            self.device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        else:
+            self.device = torch.device(device)
+
+        ckpt = torch.load(resolved, map_location=self.device, weights_only=True)
+        in_channels = int(ckpt.get("in_channels", 5))
+        self.model = FallSTGCN(in_channels=in_channels, dropout=0.0).to(self.device)
+        self.model.load_state_dict(ckpt["state_dict"])
+        self.model.eval()
+
+        self.seq_len = max(2, int(seq_len))
+        self.min_confidence = float(min_confidence)
+        self._normalize_fn = normalize_skeleton_sequence
+        self._kp_buffers: dict[int, deque[np.ndarray]] = {}
+        self._box_buffers: dict[int, deque[np.ndarray]] = {}
+
+    def update_and_predict(
+        self, track_id: int, keypoints: np.ndarray, bbox: list[float] | np.ndarray
+    ) -> float | None:
+        """Thêm `(17, 3)` keypoints + bbox `[x1,y1,x2,y2]` vào buffer; trả xác suất Fall."""
+        import torch
+
+        kp_buf = self._kp_buffers.setdefault(track_id, deque(maxlen=self.seq_len))
+        box_buf = self._box_buffers.setdefault(track_id, deque(maxlen=self.seq_len))
+        kp_buf.append(np.asarray(keypoints, dtype=np.float32))
+        box_buf.append(np.asarray(bbox, dtype=np.float32))
+        if len(kp_buf) < self.seq_len:
+            return None
+
+        skel = self._normalize_fn(
+            np.stack(kp_buf, axis=0),
+            np.stack(box_buf, axis=0),
+            min_confidence=self.min_confidence,
+        )
+        with torch.no_grad():
+            tensor = torch.from_numpy(skel).unsqueeze(0).to(self.device)
+            return float(torch.sigmoid(self.model(tensor)).item())

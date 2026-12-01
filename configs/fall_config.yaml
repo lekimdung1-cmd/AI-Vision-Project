@@ -64,13 +64,14 @@ geometric_scorer:
   
 # ── Fall Classifier ──────────────────────────────────────────
 classifier:
-  type: "random_forest"    # rule_based | random_forest | lstm
+  type: "random_forest"    # rule_based | random_forest | stgcn
   # Phase 1: rule_based    → Không cần training, để kiểm tra pipeline
   # Phase 2: random_forest → Đạt 93.02% F1 trên Subject 3
-  # Phase 3: lstm          → Cần dataset lớn hơn để tránh overfit
+  # Phase 3: stgcn         → Đồ thị không-thời gian 17 khớp (chạy sau khi train fall_stgcn.pth)
   
   model_path: "models/fall_detection/fall_rf.pkl"          # RF model
   lstm_path: "models/fall_detection/fall_lstm.pth"         # LSTM model
+  stgcn_path: "models/fall_detection/fall_stgcn.pth"       # ST-GCN model
   
 # ── Evidence Fusion ──────────────────────────────────────────
 fusion:

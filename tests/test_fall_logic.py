@@ -107,3 +107,23 @@ def test_state_machine_ignores_static_lying_without_motion() -> None:
     for t in (0.0, 0.2, 0.4, 0.8, 1.5, 2.0):
         # Điểm nằm ngang cao nhưng không có chuyển động rơi trước đó -> vẫn NORMAL
         assert sm.update(99, 0.85, timestamp=t, has_fall_motion=False) == FallState.NORMAL
+
+
+def test_stgcn_skeleton_normalization_and_forward() -> None:
+    import torch
+    from src.fall_detection.stgcn import FallSTGCN, normalize_skeleton_sequence
+
+    kps = np.stack([_make_upright_keypoints() for _ in range(15)], axis=0)
+    kps[:, 13, 2] = 0.05  # Khớp gối trái bị che khuất (< 0.3) -> phải bị mask về 0
+    boxes = np.tile(np.array([280.0, 100.0, 360.0, 420.0], dtype=np.float32), (15, 1))
+
+    skel = normalize_skeleton_sequence(kps, boxes, min_confidence=0.3)
+    assert skel.shape == (15, 17, 5)
+    assert np.all(skel[:, 13, :] == 0.0)
+
+    model = FallSTGCN(in_channels=5, dropout=0.0)
+    model.eval()
+    with torch.no_grad():
+        logits = model(torch.from_numpy(skel).unsqueeze(0))
+    assert logits.shape == (1,)
+    assert torch.isfinite(logits).all()

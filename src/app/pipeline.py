@@ -150,12 +150,27 @@ class VisionPipeline:
         self._state_machine = FallStateMachine(self.fall_cfg)
 
         clf_cfg = self.fall_cfg.get("classifier", {})
-        if str(clf_cfg.get("type", "rule_based")) == "random_forest":
+        clf_type = str(clf_cfg.get("type", "rule_based"))
+        seq_len = int(self.fall_cfg.get("buffer", {}).get("sequence_length", 15))
+        if clf_type == "stgcn":
+            stgcn_path = resolve_path(str(clf_cfg.get("stgcn_path", "models/fall_detection/fall_stgcn.pth")))
+            if stgcn_path.exists():
+                from src.fall_detection.fall_classifier import STGCNFallClassifier
+
+                self._fall_classifier = STGCNFallClassifier(
+                    stgcn_path,
+                    seq_len=seq_len,
+                    min_confidence=float(kp_cfg.get("min_confidence", 0.3)),
+                    device=device_mode,
+                )
+                self.logger.info("Đã nạp ST-GCN FallClassifier: %s", stgcn_path)
+            else:
+                self.logger.warning("Không thấy %s, dùng GeometricScorer baseline.", stgcn_path)
+        elif clf_type == "random_forest":
             rf_path = resolve_path(str(clf_cfg.get("model_path", "models/fall_detection/fall_rf.pkl")))
             if rf_path.exists():
                 from src.fall_detection.fall_classifier import FallClassifier
 
-                seq_len = int(self.fall_cfg.get("buffer", {}).get("sequence_length", 15))
                 self._fall_classifier = FallClassifier(rf_path, seq_len=seq_len)
                 self.logger.info("Đã nạp Random Forest FallClassifier: %s", rf_path)
             else:
@@ -307,11 +322,14 @@ class VisionPipeline:
             )
 
             geo_score = self._geo_scorer.score(feats)
-            ml_prob = (
-                self._fall_classifier.update_and_predict(person.track_id, feats)
-                if self._fall_classifier is not None
-                else None
-            )
+            ml_prob = None
+            if self._fall_classifier is not None:
+                if hasattr(self._fall_classifier, "_kp_buffers"):
+                    ml_prob = self._fall_classifier.update_and_predict(
+                        person.track_id, person.keypoints, person.bbox
+                    )
+                else:
+                    ml_prob = self._fall_classifier.update_and_predict(person.track_id, feats)
             if ml_prob is not None:
                 fusion_cfg = self.fall_cfg.get("fusion", {})
                 fusion_mode = str(fusion_cfg.get("mode", "max"))

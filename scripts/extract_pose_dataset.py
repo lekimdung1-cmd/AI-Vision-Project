@@ -24,6 +24,7 @@ from src.common.config import load_config, resolve_path
 from src.fall_detection.feature_extractor import FallFeatureExtractor, FallFeatures
 from src.fall_detection.geometric_scorer import GeometricScorer
 from src.fall_detection.pose_estimator import PoseEstimator
+from src.fall_detection.stgcn import normalize_skeleton_sequence
 
 
 def features_to_vector(feats: FallFeatures) -> np.ndarray:
@@ -51,12 +52,14 @@ def extract_video_sequences(
     scorer: GeometricScorer,
     seq_len: int = 15,
     stride: int = 3,
-) -> tuple[list[np.ndarray], list[int], list[str]]:
-    """Trích xuất các cửa sổ `(seq_len, 8)` từ một video."""
+) -> tuple[list[np.ndarray], list[np.ndarray], list[int], list[str]]:
+    """Trích xuất đồng thời chuỗi `(seq_len, 8)` (RF/LSTM) và `(seq_len, 17, 5)` (ST-GCN)."""
     vs = VideoSource(str(video_path))
     vs.open()
 
     frame_vecs: list[np.ndarray] = []
+    frame_kps: list[np.ndarray] = []
+    frame_boxes: list[np.ndarray] = []
     frame_scores: list[float] = []
     prev_f: FallFeatures | None = None
     prev_kp: np.ndarray | None = None
@@ -67,6 +70,8 @@ def extract_video_sequences(
         persons = pose.track(pkt.frame)
         if not persons:
             frame_vecs.append(np.zeros(8, dtype=np.float32))
+            frame_kps.append(np.zeros((17, 3), dtype=np.float32))
+            frame_boxes.append(np.array([0.0, 0.0, float(w), float(h)], dtype=np.float32))
             frame_scores.append(0.0)
             continue
 
@@ -83,15 +88,20 @@ def extract_video_sequences(
         )
         prev_f, prev_kp = feats, person.keypoints
         frame_vecs.append(features_to_vector(feats))
+        frame_kps.append(person.keypoints)
+        frame_boxes.append(np.asarray(person.bbox, dtype=np.float32))
         frame_scores.append(scorer.score(feats))
 
     if len(frame_vecs) < seq_len:
-        return [], [], []
+        return [], [], [], []
 
     arr = np.stack(frame_vecs, axis=0)
+    kps_arr = np.stack(frame_kps, axis=0)
+    boxes_arr = np.stack(frame_boxes, axis=0)
     peak_idx = int(np.argmax(frame_scores)) if video_label == 1 else -1
 
     windows: list[np.ndarray] = []
+    skel_windows: list[np.ndarray] = []
     labels: list[int] = []
     video_ids: list[str] = []
     vid_name = f"{video_path.parent.parent.name}/{video_path.parent.name}/{video_path.name}"
@@ -99,6 +109,13 @@ def extract_video_sequences(
     for start in range(0, len(arr) - seq_len + 1, stride):
         end = start + seq_len
         windows.append(arr[start:end])
+        skel_windows.append(
+            normalize_skeleton_sequence(
+                kps_arr[start:end],
+                boxes_arr[start:end],
+                min_confidence=extractor.min_keypoint_confidence,
+            )
+        )
         if video_label == 0:
             labels.append(0)
         else:
@@ -107,7 +124,7 @@ def extract_video_sequences(
             labels.append(1 if is_fall_window else 0)
         video_ids.append(vid_name)
 
-    return windows, labels, video_ids
+    return windows, skel_windows, labels, video_ids
 
 
 def build_dataset(
@@ -157,6 +174,7 @@ def build_dataset(
 
     for split_name, subjects in split_map.items():
         all_x: list[np.ndarray] = []
+        all_s: list[np.ndarray] = []
         all_y: list[int] = []
         all_vids: list[str] = []
 
@@ -170,10 +188,11 @@ def build_dataset(
                     continue
                 vids = sorted(folder.glob("*.mp4"))
                 for idx, vid in enumerate(vids, start=1):
-                    ws, ls, vs = extract_video_sequences(
+                    ws, sws, ls, vs = extract_video_sequences(
                         vid, label_val, pose, extractor, scorer, seq_len=seq_len, stride=stride
                     )
                     all_x.extend(ws)
+                    all_s.extend(sws)
                     all_y.extend(ls)
                     all_vids.extend(vs)
                     print(f"[{split_name}] {subj}/{label_name}/{vid.name} ({idx}/{len(vids)}) -> {len(ws)} windows")
@@ -191,20 +210,23 @@ def build_dataset(
                     label_tag = "Fall" if is_fall else "ADL"
                     vids = sorted(action_dir.glob("*.avi")) + sorted(action_dir.glob("*.mp4"))
                     for vid in vids:
-                        ws, ls, _ = extract_video_sequences(
+                        ws, sws, ls, _ = extract_video_sequences(
                             vid, label_val, pose, extractor, scorer, seq_len=seq_len, stride=stride
                         )
                         all_x.extend(ws)
+                        all_s.extend(sws)
                         all_y.extend(ls)
                         all_vids.extend([f"CAUCA/{subj}/{label_tag}/{vid.name}"] * len(ws))
                         print(f"[{split_name}] CAUCA/{subj}/{action_dir.name}/{vid.name} -> {len(ws)} windows")
 
         if all_x:
             arrays[f"X_{split_name}"] = np.stack(all_x, axis=0).astype(np.float32)
+            arrays[f"S_{split_name}"] = np.stack(all_s, axis=0).astype(np.float32)
             arrays[f"y_{split_name}"] = np.asarray(all_y, dtype=np.int64)
             arrays[f"vid_{split_name}"] = np.asarray(all_vids)
         else:
             arrays[f"X_{split_name}"] = np.zeros((0, seq_len, 8), dtype=np.float32)
+            arrays[f"S_{split_name}"] = np.zeros((0, seq_len, 17, 5), dtype=np.float32)
             arrays[f"y_{split_name}"] = np.zeros((0,), dtype=np.int64)
             arrays[f"vid_{split_name}"] = np.asarray([])
 

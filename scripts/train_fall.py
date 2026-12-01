@@ -121,7 +121,8 @@ def build_lstm_model(input_dim: int, hidden_dim: int, num_layers: int):
     return FallLSTM()
 
 
-def train_lstm(
+def _train_torch_model(
+    model,
     X_train: np.ndarray,
     y_train: np.ndarray,
     X_val: np.ndarray,
@@ -129,32 +130,39 @@ def train_lstm(
     epochs: int,
     batch_size: int,
     lr: float,
-    hidden_dim: int,
     save_path: Path,
+    tag: str,
+    meta: dict,
+    patience: int = 7,
 ):
-    """Huấn luyện PyTorch LSTM với Early Stopping và lưu checkpoint tốt nhất."""
+    """Vòng lặp train chung cho LSTM và ST-GCN (AdamW + Early Stopping)."""
     import torch
     import torch.nn as nn
     from torch.utils.data import DataLoader, TensorDataset
 
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model = build_lstm_model(X_train.shape[2], hidden_dim=hidden_dim, num_layers=2).to(device)
+    model = model.to(device)
 
     pos = max(float(np.sum(y_train == 1)), 1.0)
     neg = max(float(np.sum(y_train == 0)), 1.0)
     pos_weight = torch.tensor([neg / pos], dtype=torch.float32, device=device)
 
     criterion = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
-    optimizer = torch.optim.Adam(model.parameters(), lr=lr)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
+    scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(epochs, 1))
 
     train_loader = DataLoader(
         TensorDataset(torch.from_numpy(X_train), torch.from_numpy(y_train.astype(np.float32))),
         batch_size=batch_size,
         shuffle=True,
     )
+    val_loader = DataLoader(
+        TensorDataset(torch.from_numpy(X_val), torch.from_numpy(y_val.astype(np.float32))),
+        batch_size=batch_size * 2,
+        shuffle=False,
+    )
 
     best_val_loss = float("inf")
-    patience = 6
     patience_counter = 0
 
     for epoch in range(1, epochs + 1):
@@ -163,31 +171,30 @@ def train_lstm(
         for bx, by in train_loader:
             bx, by = bx.to(device), by.to(device)
             optimizer.zero_grad()
-            logits = model(bx)
-            loss = criterion(logits, by)
+            loss = criterion(model(bx), by)
             loss.backward()
             optimizer.step()
             train_loss += float(loss.item()) * len(bx)
         train_loss /= max(len(X_train), 1)
+        scheduler.step()
 
         model.eval()
+        val_loss = 0.0
         with torch.no_grad():
-            vx = torch.from_numpy(X_val).to(device)
-            vy = torch.from_numpy(y_val.astype(np.float32)).to(device)
-            val_loss = float(criterion(model(vx), vy).item())
+            for vx, vy in val_loader:
+                vx, vy = vx.to(device), vy.to(device)
+                val_loss += float(criterion(model(vx), vy).item()) * len(vx)
+        val_loss /= max(len(X_val), 1)
 
-        print(f"[LSTM Epoch {epoch:02d}/{epochs}] train_loss={train_loss:.4f} val_loss={val_loss:.4f}")
+        print(f"[{tag} Epoch {epoch:02d}/{epochs}] train_loss={train_loss:.4f} val_loss={val_loss:.4f}")
         if val_loss < best_val_loss:
             best_val_loss = val_loss
             patience_counter = 0
-            torch.save(
-                {"state_dict": model.state_dict(), "input_dim": X_train.shape[2], "hidden_dim": hidden_dim},
-                save_path,
-            )
+            torch.save({"state_dict": model.state_dict(), **meta}, save_path)
         else:
             patience_counter += 1
             if patience_counter >= patience:
-                print(f"Early stopping tại epoch {epoch}.")
+                print(f"[{tag}] Early stopping tại epoch {epoch}.")
                 break
 
     ckpt = torch.load(save_path, map_location=device, weights_only=True)
@@ -196,12 +203,15 @@ def train_lstm(
     return model, device
 
 
-def predict_lstm_probs(model, device, X: np.ndarray) -> np.ndarray:
+def predict_torch_probs(model, device, X: np.ndarray, batch_size: int = 256) -> np.ndarray:
     import torch
 
+    probs: list[np.ndarray] = []
     with torch.no_grad():
-        logits = model(torch.from_numpy(X).to(device))
-        return torch.sigmoid(logits).cpu().numpy()
+        for start in range(0, len(X), batch_size):
+            xb = torch.from_numpy(X[start : start + batch_size]).to(device)
+            probs.append(torch.sigmoid(model(xb)).cpu().numpy())
+    return np.concatenate(probs, axis=0) if probs else np.zeros((0,), dtype=np.float32)
 
 
 def main() -> int:
@@ -248,17 +258,19 @@ def main() -> int:
 
     # 2. PyTorch LSTM trên chuỗi thời gian (N, seq_len, 8)
     lstm_path = out_dir / "fall_lstm.pth"
-    lstm_model, device = train_lstm(
+    lstm_model, device = _train_torch_model(
+        build_lstm_model(X_train.shape[2], hidden_dim=args.hidden_dim, num_layers=2),
         X_train, y_train, X_val, y_val,
         epochs=args.epochs, batch_size=args.batch_size, lr=args.lr,
-        hidden_dim=args.hidden_dim, save_path=lstm_path,
+        save_path=lstm_path, tag="LSTM",
+        meta={"input_dim": int(X_train.shape[2]), "hidden_dim": args.hidden_dim},
     )
-    lstm_test_probs = predict_lstm_probs(lstm_model, device, X_test)
+    lstm_test_probs = predict_torch_probs(lstm_model, device, X_test)
     lstm_window_metrics = compute_binary_metrics(y_test, (lstm_test_probs >= 0.5).astype(int))
     lstm_video_metrics = evaluate_video_level(lstm_test_probs, vid_test, prob_threshold=0.5, min_consecutive_windows=2)
 
-    report = {
-        "test_set": "Subject 3 (held-out)",
+    report: dict[str, object] = {
+        "test_set": "Held-out Test (GMDCSA Subject 3 + CAUCAFall Subject.9-10 nếu có)",
         "baseline_geometric_video": {
             "accuracy": 0.7907,
             "precision": 0.8000,
@@ -274,8 +286,28 @@ def main() -> int:
             "video_level": lstm_video_metrics,
         },
     }
+
+    # 3. PyTorch ST-GCN trên đồ thị bộ xương (N, seq_len, 17, 5)
+    if "S_train" in npz and len(npz["S_train"]) > 0:
+        from src.fall_detection.stgcn import FallSTGCN
+
+        S_train, S_val, S_test = npz["S_train"], npz["S_val"], npz["S_test"]
+        stgcn_path = out_dir / "fall_stgcn.pth"
+        stgcn_model, stgcn_dev = _train_torch_model(
+            FallSTGCN(in_channels=int(S_train.shape[3]), dropout=0.25),
+            S_train, y_train, S_val, y_val,
+            epochs=args.epochs, batch_size=args.batch_size, lr=args.lr,
+            save_path=stgcn_path, tag="ST-GCN",
+            meta={"in_channels": int(S_train.shape[3])},
+        )
+        stgcn_probs = predict_torch_probs(stgcn_model, stgcn_dev, S_test)
+        report["stgcn"] = {
+            "window_level": compute_binary_metrics(y_test, (stgcn_probs >= 0.5).astype(int)),
+            "video_level": evaluate_video_level(stgcn_probs, vid_test, prob_threshold=0.5, min_consecutive_windows=2),
+        }
+
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
-    print("\n=== TỔNG KẾT ĐÁNH GIÁ TRÊN SUBJECT 3 (HELD-OUT) ===")
+    print("\n=== TỔNG KẾT ĐÁNH GIÁ TRÊN TẬP TEST ĐỘC LẬP ===")
     print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0
 
