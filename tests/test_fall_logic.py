@@ -94,11 +94,11 @@ def test_fall_classifier_sequence_aggregation() -> None:
         _make_lying_keypoints(), bbox=[180, 390, 420, 460], frame_shape=(480, 640)
     )
     vec = features_to_vector(feats)
-    assert vec.shape == (8,)
+    assert vec.shape == (10,)
 
     seq = np.stack([vec for _ in range(15)], axis=0)
     agg = aggregate_sequence(seq)
-    assert agg.shape == (1, 40)
+    assert agg.shape == (1, 50)
     assert np.all(np.isfinite(agg))
 
 

@@ -168,9 +168,10 @@ def _train_torch_model(
     save_path: Path,
     tag: str,
     meta: dict,
-    patience: int = 7,
+    patience: int = 10,
+    noise_std: float = 0.0,
 ):
-    """Vòng lặp train chung cho LSTM và ST-GCN (AdamW + Early Stopping)."""
+    """Vòng lặp train chung cho LSTM và ST-GCN (AdamW + CosineLR + Gaussian Jitter)."""
     import torch
     import torch.nn as nn
     from torch.utils.data import DataLoader, TensorDataset
@@ -183,7 +184,7 @@ def _train_torch_model(
     pos_weight = torch.tensor([neg / pos], dtype=torch.float32, device=device)
 
     criterion = nn.BCEWithLogitsLoss(pos_weight=pos_weight)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-4)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=5e-4)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=max(epochs, 1))
 
     train_loader = DataLoader(
@@ -205,6 +206,8 @@ def _train_torch_model(
         train_loss = 0.0
         for bx, by in train_loader:
             bx, by = bx.to(device), by.to(device)
+            if noise_std > 0.0:
+                bx = bx + torch.randn_like(bx) * noise_std
             optimizer.zero_grad()
             loss = criterion(model(bx), by)
             loss.backward()
@@ -254,7 +257,7 @@ def main() -> int:
     parser.add_argument("--data", default="datasets/fall_detection/processed/fall_sequences.npz")
     parser.add_argument("--output", default="models/fall_detection")
     parser.add_argument("--report", default="reports/fall_detection/training_report.json")
-    parser.add_argument("--epochs", type=int, default=30)
+    parser.add_argument("--epochs", type=int, default=45)
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--lr", type=float, default=1e-3)
     parser.add_argument("--hidden-dim", type=int, default=64)
@@ -283,7 +286,12 @@ def main() -> int:
 
     # 1. Random Forest trên thống kê cửa sổ thời gian
     rf = RandomForestClassifier(
-        n_estimators=250, max_depth=14, class_weight="balanced", random_state=args.seed, n_jobs=-1
+        n_estimators=400,
+        max_depth=16,
+        min_samples_leaf=2,
+        class_weight="balanced_subsample",
+        random_state=args.seed,
+        n_jobs=-1,
     )
     rf.fit(aggregate_window_features(X_train), y_train)
     joblib.dump(rf, out_dir / "fall_rf.pkl")
@@ -328,22 +336,38 @@ def main() -> int:
 
         stgcn_path = out_dir / "fall_stgcn.pth"
         stgcn_model, stgcn_dev = _train_torch_model(
-            FallSTGCN(in_channels=int(S_train_raw.shape[3]), dropout=0.25),
+            FallSTGCN(in_channels=int(S_train_raw.shape[3]), dropout=0.35),
             S_train_aug, y_train_aug, S_val, y_val,
             epochs=args.epochs, batch_size=args.batch_size, lr=args.lr,
             save_path=stgcn_path, tag="ST-GCN",
             meta={"in_channels": int(S_train_raw.shape[3])},
+            patience=10,
+            noise_std=0.015,
         )
         stgcn_val_probs = predict_torch_probs(stgcn_model, stgcn_dev, S_val)
         stgcn_th = tune_threshold_on_val(stgcn_val_probs, vid_val)
         stgcn_probs = predict_torch_probs(stgcn_model, stgcn_dev, S_test)
         report["stgcn"] = evaluate_test_subsets(stgcn_probs, y_test, vid_test, stgcn_th)
 
-        # 4. Ensemble (RF + ST-GCN)
-        ens_val_probs = 0.5 * rf_val_probs + 0.5 * stgcn_val_probs
-        ens_th = tune_threshold_on_val(ens_val_probs, vid_val)
-        ens_test_probs = 0.5 * rf_test_probs + 0.5 * stgcn_probs
-        report["ensemble_rf_stgcn"] = evaluate_test_subsets(ens_test_probs, y_test, vid_test, ens_th)
+        # 4. Quét trọng số Ensemble (RF + ST-GCN) và ngưỡng tối ưu trên tập Validation
+        best_ens_w = 0.5
+        best_ens_th = 0.5
+        best_ens_score = (-1.0, -1.0)
+        for w_rf in (0.3, 0.4, 0.5, 0.6, 0.7):
+            cand_val = w_rf * rf_val_probs + (1.0 - w_rf) * stgcn_val_probs
+            th = tune_threshold_on_val(cand_val, vid_val)
+            m = evaluate_video_level(cand_val, vid_val, prob_threshold=th, min_consecutive_windows=2)
+            key = (float(m["f1_score"]), float(m["recall"]))
+            if key > best_ens_score:
+                best_ens_score = key
+                best_ens_w = w_rf
+                best_ens_th = th
+
+        ens_test_probs = best_ens_w * rf_test_probs + (1.0 - best_ens_w) * stgcn_probs
+        ens_report = evaluate_test_subsets(ens_test_probs, y_test, vid_test, best_ens_th)
+        ens_report["best_w_rf"] = best_ens_w
+        ens_report["best_w_stgcn"] = round(1.0 - best_ens_w, 2)
+        report["ensemble_rf_stgcn"] = ens_report
 
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print("\n=== TỔNG KẾT ĐÁNH GIÁ TRÊN TẬP TEST ĐỘC LẬP ===")

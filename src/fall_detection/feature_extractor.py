@@ -26,6 +26,8 @@ class FallFeatures:
     angular_velocity: float
     motion_magnitude: float
     mean_confidence: float
+    bbox_height_norm: float = 0.0
+    torso_y_span: float = 0.0
 
 
 class FallFeatureExtractor:
@@ -148,6 +150,8 @@ class FallFeatureExtractor:
                 angular_velocity=angular_velocity,
                 motion_magnitude=motion_magnitude,
                 mean_confidence=mean_conf,
+                bbox_height_norm=float(np.clip(box_h / float(frame_h), 0.0, 1.0)),
+                torso_y_span=float(np.clip(abs(dy) / float(frame_h), 0.0, 1.0)),
             ),
             hip_y_norm,
         )

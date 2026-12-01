@@ -12,7 +12,7 @@ from src.fall_detection.feature_extractor import FallFeatures
 
 
 def features_to_vector(feats: FallFeatures) -> np.ndarray:
-    """Chuyển `FallFeatures` thành vector 8 chiều chuẩn hóa khớp với lúc huấn luyện."""
+    """Chuyển `FallFeatures` thành vector 10 chiều chuẩn hóa khớp với lúc huấn luyện."""
     return np.array(
         [
             np.clip(feats.torso_angle / 90.0, 0.0, 1.0),
@@ -23,13 +23,15 @@ def features_to_vector(feats: FallFeatures) -> np.ndarray:
             np.clip(feats.motion_magnitude * 20.0, 0.0, 1.0),
             np.clip(feats.mean_confidence, 0.0, 1.0),
             1.0 if feats.valid else 0.0,
+            np.clip(feats.bbox_height_norm, 0.0, 1.0),
+            np.clip(feats.torso_y_span, 0.0, 1.0),
         ],
         dtype=np.float32,
     )
 
 
 def aggregate_sequence(seq: np.ndarray) -> np.ndarray:
-    """Biến đổi chuỗi `(T, 8)` thành vector thống kê 40 chiều `(1, 40)`."""
+    """Biến đổi chuỗi `(T, F)` thành vector thống kê `(1, 5*F)`."""
     mean_f = np.mean(seq, axis=0)
     std_f = np.std(seq, axis=0)
     min_f = np.min(seq, axis=0)
@@ -141,11 +143,13 @@ class EnsembleFallClassifier:
         seq_len: int = 15,
         min_confidence: float = 0.3,
         device: str = "auto",
+        w_rf: float = 0.5,
     ) -> None:
         self.rf = FallClassifier(rf_path, seq_len=seq_len)
         self.stgcn = STGCNFallClassifier(
             stgcn_path, seq_len=seq_len, min_confidence=min_confidence, device=device
         )
+        self.w_rf = float(np.clip(w_rf, 0.0, 1.0))
 
     def update_and_predict(
         self,
@@ -158,4 +162,4 @@ class EnsembleFallClassifier:
         p_stgcn = self.stgcn.update_and_predict(track_id, keypoints, bbox)
         if p_rf is None or p_stgcn is None:
             return p_rf if p_rf is not None else p_stgcn
-        return float(0.5 * p_rf + 0.5 * p_stgcn)
+        return float(self.w_rf * p_rf + (1.0 - self.w_rf) * p_stgcn)

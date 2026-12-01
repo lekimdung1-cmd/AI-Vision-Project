@@ -21,27 +21,11 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from src.camera.video_source import VideoSource
 from src.common.config import load_config, resolve_path
+from src.fall_detection.fall_classifier import features_to_vector
 from src.fall_detection.feature_extractor import FallFeatureExtractor, FallFeatures
 from src.fall_detection.geometric_scorer import GeometricScorer
 from src.fall_detection.pose_estimator import PoseEstimator
 from src.fall_detection.stgcn import normalize_skeleton_sequence
-
-
-def features_to_vector(feats: FallFeatures) -> np.ndarray:
-    """Chuyển `FallFeatures` thành vector 8 chiều đã chuẩn hóa khoảng giá trị."""
-    return np.array(
-        [
-            np.clip(feats.torso_angle / 90.0, 0.0, 1.0),
-            np.clip(feats.aspect_ratio / 3.0, 0.0, 1.0),
-            np.clip(feats.hip_height_norm, 0.0, 1.0),
-            np.clip(feats.vertical_velocity / 3.0, -1.0, 1.0),
-            np.clip(feats.angular_velocity / 360.0, 0.0, 1.0),
-            np.clip(feats.motion_magnitude * 20.0, 0.0, 1.0),
-            np.clip(feats.mean_confidence, 0.0, 1.0),
-            1.0 if feats.valid else 0.0,
-        ],
-        dtype=np.float32,
-    )
 
 
 def extract_video_sequences(
@@ -53,7 +37,7 @@ def extract_video_sequences(
     seq_len: int = 15,
     stride: int = 3,
 ) -> tuple[list[np.ndarray], list[np.ndarray], list[int], list[str]]:
-    """Trích xuất đồng thời chuỗi `(seq_len, 8)` (RF/LSTM) và `(seq_len, 17, 5)` (ST-GCN)."""
+    """Trích xuất đồng thời chuỗi `(seq_len, 10)` (RF/LSTM) và `(seq_len, 17, 5)` (ST-GCN)."""
     vs = VideoSource(str(video_path))
     vs.open()
 
@@ -69,7 +53,7 @@ def extract_video_sequences(
         h, w = pkt.frame.shape[:2]
         persons = pose.track(pkt.frame)
         if not persons:
-            frame_vecs.append(np.zeros(8, dtype=np.float32))
+            frame_vecs.append(np.zeros(10, dtype=np.float32))
             frame_kps.append(np.zeros((17, 3), dtype=np.float32))
             frame_boxes.append(np.array([0.0, 0.0, float(w), float(h)], dtype=np.float32))
             frame_scores.append(0.0)
@@ -232,7 +216,7 @@ def build_dataset(
             arrays[f"y_{split_name}"] = np.asarray(all_y, dtype=np.int64)
             arrays[f"vid_{split_name}"] = np.asarray(all_vids)
         else:
-            arrays[f"X_{split_name}"] = np.zeros((0, seq_len, 8), dtype=np.float32)
+            arrays[f"X_{split_name}"] = np.zeros((0, seq_len, 10), dtype=np.float32)
             arrays[f"S_{split_name}"] = np.zeros((0, seq_len, 17, 5), dtype=np.float32)
             arrays[f"y_{split_name}"] = np.zeros((0,), dtype=np.int64)
             arrays[f"vid_{split_name}"] = np.asarray([])
