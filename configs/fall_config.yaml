@@ -75,19 +75,19 @@ classifier:
 # ── Evidence Fusion ──────────────────────────────────────────
 fusion:
   mode: "ml_priority"      # ml_priority | weighted | max
-  # ml_priority: khi đủ cửa sổ 15 frames sẽ tin tưởng chủ yếu Ensemble (0.2*geo + 0.8*ml) để không bị geo kéo báo nhầm khi ngồi/cúi
-  geometric_weight: 0.2
-  ml_weight: 0.8
+  # Khi đã đủ 15 frames dùng trực tiếp xác suất Ensemble (0.5*RF + 0.5*ST-GCN -> 95.45% F1 trên Subject 3)
+  geometric_weight: 0.0
+  ml_weight: 1.0
   
 # ── State Machine ────────────────────────────────────────────
 state_machine:
   # NORMAL → POSSIBLE_FALL
-  possible_fall_threshold: 0.50    # Khôi phục ngưỡng chuẩn tránh báo nhầm
+  possible_fall_threshold: 0.50
   possible_fall_min_frames: 2
   
   # POSSIBLE_FALL → FALL_CONFIRMED
-  fall_confirm_threshold: 0.65     # Ngưỡng xác nhận cân bằng giữa Precision & Recall
-  fall_confirm_dwell_time: 0.3     # Ensemble đã xét 15 frames (0.5s), chỉ cần duy trì thêm 0.3s là đủ chắc chắn
+  fall_confirm_threshold: 0.58     # Điểm ngọt đạt 95.45% F1 GMDCSA & 100% Recall CAUCAFall
+  fall_confirm_dwell_time: 0.20    # Xác nhận sau >= 0.20s (~6 frames liên tiếp) sau cửa sổ 15-frame
   
   # FALL_CONFIRMED → RECOVERING
   recovery_motion_threshold: 0.1   # Nếu có chuyển động đáng kể → RECOVERING

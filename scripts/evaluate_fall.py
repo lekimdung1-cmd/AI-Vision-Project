@@ -109,9 +109,11 @@ def evaluate_video(
                 if str(fusion_cfg.get("mode", "ml_priority")) == "max":
                     score = float(max(geo_score, ml_prob))
                 else:
-                    w_geo = float(fusion_cfg.get("geometric_weight", 0.2))
-                    w_ml = float(fusion_cfg.get("ml_weight", 0.8))
+                    w_geo = float(fusion_cfg.get("geometric_weight", 0.0))
+                    w_ml = float(fusion_cfg.get("ml_weight", 1.0))
                     score = float(np.clip(w_geo * geo_score + w_ml * ml_prob, 0.0, 1.0))
+            elif classifier is not None:
+                score = float(min(geo_score, 0.55))
             else:
                 score = geo_score
             state = sm.update(person.track_id, score, pkt.timestamp_sec, has_fall_motion=has_fall_motion)
