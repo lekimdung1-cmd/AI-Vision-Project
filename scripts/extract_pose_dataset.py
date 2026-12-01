@@ -98,7 +98,9 @@ def extract_video_sequences(
     arr = np.stack(frame_vecs, axis=0)
     kps_arr = np.stack(frame_kps, axis=0)
     boxes_arr = np.stack(frame_boxes, axis=0)
-    peak_idx = int(np.argmax(frame_scores)) if video_label == 1 else -1
+    # Kết hợp geometric score + độ thấp của hông để bắt đúng đỉnh ngay cả với cú ngã thẳng camera (Fall forward)
+    peak_signal = [s + 0.5 * (1.0 - float(v[2])) for s, v in zip(frame_scores, frame_vecs)]
+    peak_idx = int(np.argmax(peak_signal)) if video_label == 1 else -1
 
     windows: list[np.ndarray] = []
     skel_windows: list[np.ndarray] = []
@@ -166,6 +168,11 @@ def build_dataset(
 
     root = Path(dataset_dir)
     cauca_root = Path(caucafall_dir) if caucafall_dir else None
+    cauca_subject_dirs = (
+        {p.name: p for p in cauca_root.rglob("Subject.*") if p.is_dir()}
+        if (cauca_root is not None and cauca_root.is_dir())
+        else {}
+    )
     out_path = resolve_path(output_dir)
     out_path.mkdir(parents=True, exist_ok=True)
 
@@ -197,10 +204,10 @@ def build_dataset(
                     all_vids.extend(vs)
                     print(f"[{split_name}] {subj}/{label_name}/{vid.name} ({idx}/{len(vids)}) -> {len(ws)} windows")
 
-        if cauca_root is not None and cauca_root.is_dir():
+        if cauca_subject_dirs:
             for subj in cauca_split_map.get(split_name, []):
-                s_dir = cauca_root / subj
-                if not s_dir.is_dir():
+                s_dir = cauca_subject_dirs.get(subj)
+                if s_dir is None or not s_dir.is_dir():
                     continue
                 for action_dir in sorted(s_dir.iterdir()):
                     if not action_dir.is_dir():
