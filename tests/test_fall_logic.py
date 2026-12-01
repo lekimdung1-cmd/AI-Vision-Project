@@ -134,3 +134,49 @@ def test_stgcn_skeleton_normalization_and_forward() -> None:
         logits = model(torch.from_numpy(skel).unsqueeze(0))
     assert logits.shape == (1,)
     assert torch.isfinite(logits).all()
+
+
+def test_state_machine_confirm_min_frames_blocks_single_spike() -> None:
+    sm = FallStateMachine(
+        {
+            "state_machine": {
+                "possible_fall_threshold": 0.50,
+                "possible_fall_min_frames": 2,
+                "fall_confirm_threshold": 0.58,
+                "fall_confirm_min_frames": 2,
+                "fall_confirm_dwell_time": 0.20,
+                "false_alarm_threshold": 0.30,
+            }
+        }
+    )
+    assert sm.update(1, 0.52, timestamp=0.0) == FallState.NORMAL
+    assert sm.update(1, 0.52, timestamp=0.1) == FallState.POSSIBLE_FALL
+    # 1 frame spike >= 0.58 không đủ chốt FALL_CONFIRMED
+    assert sm.update(1, 0.581, timestamp=0.3) == FallState.POSSIBLE_FALL
+    # Frame thứ 2 >= 0.58 mới chốt FALL_CONFIRMED
+    assert sm.update(1, 0.62, timestamp=0.35) == FallState.FALL_CONFIRMED
+
+
+def test_track_id_stabilizer_preserves_id_across_fall_gap() -> None:
+    from src.fall_detection.pose_estimator import TrackIdStabilizer, TrackedPerson
+
+    stab = TrackIdStabilizer(max_lost_frames=30)
+    kp = _make_upright_keypoints()
+
+    # Frame 1: 1 người ở vùng [200, 100, 320, 400] với raw id=1
+    out1 = stab.stabilize([TrackedPerson(1, [200.0, 100.0, 320.0, 400.0], kp, 0.9)], frame_idx=1)
+    assert [p.track_id for p in out1] == [1]
+
+    # Sau vài frame mất dấu, tracker re-detect gần vị trí cũ nhưng nhảy sang raw id=4 -> phải giữ stable_id=1
+    out2 = stab.stabilize([TrackedPerson(4, [210.0, 220.0, 380.0, 430.0], kp, 0.7)], frame_idx=12)
+    assert [p.track_id for p in out2] == [1]
+
+    # Nếu xuất hiện thêm người khác ở xa bên phải trong cùng frame -> phải tách track_id khác
+    out3 = stab.stabilize(
+        [
+            TrackedPerson(4, [210.0, 220.0, 380.0, 430.0], kp, 0.8),
+            TrackedPerson(9, [500.0, 120.0, 610.0, 410.0], kp, 0.85),
+        ],
+        frame_idx=13,
+    )
+    assert [p.track_id for p in out3] == [1, 9]

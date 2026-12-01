@@ -61,6 +61,7 @@ def evaluate_video(
     """Chạy Fall Detection trên 1 video và trả về True nếu phát hiện FALL_CONFIRMED."""
     sm = FallStateMachine(fall_cfg)
     _reset_classifier_buffers(classifier)
+    pose.reset_tracker()
     history: dict[int, tuple[FallFeatures | None, object, float | None, float, deque[FallFeatures]]] = {}
 
     vs = VideoSource(str(video_path))

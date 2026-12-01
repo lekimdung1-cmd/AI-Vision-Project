@@ -22,6 +22,7 @@ class TrackStateRecord:
 
     state: FallState = FallState.NORMAL
     possible_fall_frames: int = 0
+    confirm_frames: int = 0
     possible_fall_start_time: float | None = None
     recovery_start_time: float | None = None
     last_seen_time: float = 0.0
@@ -43,6 +44,7 @@ class FallStateMachine:
         self.possible_fall_threshold = float(sm_cfg.get("possible_fall_threshold", 0.50))
         self.possible_fall_min_frames = int(sm_cfg.get("possible_fall_min_frames", 3))
         self.fall_confirm_threshold = float(sm_cfg.get("fall_confirm_threshold", 0.70))
+        self.fall_confirm_min_frames = int(sm_cfg.get("fall_confirm_min_frames", 1))
         self.fall_confirm_dwell_time = float(sm_cfg.get("fall_confirm_dwell_time", 1.0))
         self.false_alarm_threshold = float(sm_cfg.get("false_alarm_threshold", 0.30))
         self.recovery_time_threshold = float(sm_cfg.get("recovery_time_threshold", 3.0))
@@ -74,26 +76,34 @@ class FallStateMachine:
         if record.state == FallState.NORMAL:
             if fused_score >= self.possible_fall_threshold and has_fall_motion:
                 record.possible_fall_frames += 1
+                if fused_score >= self.fall_confirm_threshold:
+                    record.confirm_frames += 1
                 if record.possible_fall_start_time is None:
                     record.possible_fall_start_time = timestamp
                 if record.possible_fall_frames >= self.possible_fall_min_frames:
                     record.state = FallState.POSSIBLE_FALL
             else:
                 record.possible_fall_frames = 0
+                record.confirm_frames = 0
                 record.possible_fall_start_time = None
 
         elif record.state == FallState.POSSIBLE_FALL:
             if fused_score < self.false_alarm_threshold:
                 record.state = FallState.NORMAL
                 record.possible_fall_frames = 0
+                record.confirm_frames = 0
                 record.possible_fall_start_time = None
             elif fused_score >= self.fall_confirm_threshold:
+                record.confirm_frames += 1
                 start_t = (
                     record.possible_fall_start_time
                     if record.possible_fall_start_time is not None
                     else timestamp
                 )
-                if (timestamp - start_t) >= self.fall_confirm_dwell_time:
+                if (
+                    (timestamp - start_t) >= self.fall_confirm_dwell_time
+                    and record.confirm_frames >= self.fall_confirm_min_frames
+                ):
                     record.state = FallState.FALL_CONFIRMED
 
         elif record.state == FallState.FALL_CONFIRMED:
@@ -114,6 +124,7 @@ class FallStateMachine:
                 if (timestamp - rec_start) >= self.recovery_time_threshold:
                     record.state = FallState.NORMAL
                     record.possible_fall_frames = 0
+                    record.confirm_frames = 0
                     record.possible_fall_start_time = None
                     record.recovery_start_time = None
 
