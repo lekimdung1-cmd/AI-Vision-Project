@@ -42,7 +42,7 @@ features:
   
 # ── Classifier ───────────────────────────────────────────────
 classifier:
-  type: "mlp"              # random_forest | mlp (MLP đạt 89.05% Macro F1 trên test)
+  type: "random_forest"    # random_forest | mlp (RF đạt 89.11% Acc, OPEN_PALM 93.37% F1 trên 1,993 mẫu gồm far-aug)
   
   # Random Forest hyperparameters
   random_forest:
