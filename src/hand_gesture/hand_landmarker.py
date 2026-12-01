@@ -58,7 +58,7 @@ class HandLandmarkerWrapper:
         """Phát hiện bàn tay và trích xuất 21 landmarks từ frame BGR."""
         import cv2
 
-        rgb = cv2.cvtColor(bgr_frame, cv2.COLOR_BGR2RGB)
+        rgb = np.ascontiguousarray(cv2.cvtColor(bgr_frame, cv2.COLOR_BGR2RGB))
         mp_image = self._mp.Image(image_format=self._mp.ImageFormat.SRGB, data=rgb)
         result = self._detector.detect(mp_image)
 
@@ -77,3 +77,23 @@ class HandLandmarkerWrapper:
                 HandDetection(landmarks=coords, handedness=handedness, score=score)
             )
         return detections
+
+    def detect_in_roi(
+        self, bgr_frame: np.ndarray, box: tuple[int, int, int, int]
+    ) -> list[HandDetection]:
+        """Dò bàn tay trong ROI của frame gốc; landmarks trả về chuẩn hoá theo toàn frame."""
+        from src.hand_gesture.roi import map_roi_landmarks
+
+        x1, y1, x2, y2 = box
+        crop = bgr_frame[y1:y2, x1:x2]
+        if crop.size == 0:
+            return []
+        raw_shape = bgr_frame.shape[:2]
+        return [
+            HandDetection(
+                landmarks=map_roi_landmarks(d.landmarks, box, raw_shape),
+                handedness=d.handedness,
+                score=d.score,
+            )
+            for d in self.detect(crop)
+        ]

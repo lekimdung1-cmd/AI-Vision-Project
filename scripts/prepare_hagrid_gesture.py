@@ -71,6 +71,7 @@ def main() -> int:
     parser.add_argument("--model", default="models/hand_gesture/hand_landmarker.task")
     parser.add_argument("--output", default="datasets/hand_gesture/raw")
     parser.add_argument("--keep-zip", action="store_true", help="Giữ lại file zip sau khi trích xuất.")
+    parser.add_argument("--far-aug", type=int, default=0, help="Số bản mô phỏng bàn tay ở xa cho mỗi ảnh.")
     args = parser.parse_args()
 
     try:
@@ -97,6 +98,9 @@ def main() -> int:
     )
 
     counts: Counter[str] = Counter()
+    far_counts: Counter[str] = Counter()
+    far_miss: Counter[str] = Counter()
+    rng = np.random.default_rng(42)
     target_classes = {"OPEN_PALM", "FIST", "THUMBS_UP", "POINTING", "OK_SIGN", "UNKNOWN"}
     rows_by_subject: dict[str, list[list[object]]] = {}
 
@@ -132,8 +136,34 @@ def main() -> int:
 
             rows_by_subject.setdefault(subj_id, []).append(row)
             counts[mvp_label] += 1
+
+            # Mô phỏng bàn tay ở xa 4-6m: thu nhỏ -> phóng lại (mất chi tiết) + nén JPEG + nhiễu.
+            # Bản far cùng subject với ảnh gốc nên không rò rỉ giữa train/val/test.
+            for _ in range(max(0, args.far_aug)):
+                h0, w0 = bgr.shape[:2]
+                s = float(rng.uniform(0.12, 0.35))
+                small = cv2.resize(bgr, (max(16, int(w0 * s)), max(16, int(h0 * s))), interpolation=cv2.INTER_AREA)
+                ok, enc = cv2.imencode(".jpg", small, [int(cv2.IMWRITE_JPEG_QUALITY), int(rng.integers(35, 80))])
+                if not ok:
+                    continue
+                small = cv2.imdecode(enc, cv2.IMREAD_COLOR)
+                deg = cv2.resize(small, (w0, h0), interpolation=cv2.INTER_LINEAR).astype(np.float32)
+                deg += rng.normal(0.0, float(rng.uniform(2.0, 8.0)), deg.shape).astype(np.float32)
+                deg = np.clip(deg, 0, 255).astype(np.uint8)
+                far_hands = detector.detect(deg)
+                if not far_hands:
+                    far_miss[mvp_label] += 1
+                    continue
+                fh = far_hands[0]
+                far_row: list[object] = [idx, subj_id, "hagrid_far", mvp_label, fh.handedness]
+                for x, y, z in fh.landmarks:
+                    far_row.extend([float(x), float(y), float(z)])
+                far_row.extend([float(fh.score), datetime.now(timezone.utc).isoformat()])
+                rows_by_subject[subj_id].append(far_row)
+                far_counts[mvp_label] += 1
+
             if sum(counts.values()) % 100 == 0:
-                print(f"Đã trích xuất: {dict(counts)}")
+                print(f"Đã trích xuất: {dict(counts)} | far: {dict(far_counts)} | far_miss: {dict(far_miss)}")
 
     out_root = resolve_path(args.output)
     headers = build_raw_headers()

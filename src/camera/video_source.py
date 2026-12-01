@@ -15,6 +15,7 @@ class FramePacket:
     frame_index: int
     timestamp_sec: float
     frame: np.ndarray
+    raw_frame: np.ndarray | None = None  # Frame gốc độ phân giải cao (khi có resize)
 
 
 class VideoSource:
@@ -27,10 +28,14 @@ class VideoSource:
         target_height: int | None = None,
         max_reconnects: int = 5,
         reconnect_delay: float = 2.0,
+        capture_width: int | None = None,
+        capture_height: int | None = None,
     ) -> None:
         self.source = int(source) if isinstance(source, str) and source.isdigit() else source
         self.target_width = target_width
         self.target_height = target_height
+        self.capture_width = capture_width
+        self.capture_height = capture_height
         self.max_reconnects = max(0, int(max_reconnects))
         self.reconnect_delay = float(reconnect_delay)
         self.is_live = isinstance(self.source, int) or (
@@ -50,6 +55,11 @@ class VideoSource:
         self._cap = cv2.VideoCapture(self.source)
         if not self._cap.isOpened():
             raise RuntimeError(f"Không thể mở nguồn video: {self.source}")
+        if isinstance(self.source, int) and self.capture_width and self.capture_height:
+            # Webcam USB: yêu cầu MJPG + độ phân giải cao (driver tự chọn mức gần nhất được hỗ trợ)
+            self._cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
+            self._cap.set(cv2.CAP_PROP_FRAME_WIDTH, int(self.capture_width))
+            self._cap.set(cv2.CAP_PROP_FRAME_HEIGHT, int(self.capture_height))
 
         raw_fps = float(self._cap.get(cv2.CAP_PROP_FPS) or 0.0)
         self.fps = raw_fps if raw_fps > 1.0 else 30.0
@@ -80,13 +90,18 @@ class VideoSource:
                             continue
                     break
                 reconnects = 0
-                if self.target_width and self.target_height:
-                    frame = cv2.resize(frame, (self.target_width, self.target_height))
+                raw = None
+                if self.target_width and self.target_height and (
+                    frame.shape[1] != int(self.target_width) or frame.shape[0] != int(self.target_height)
+                ):
+                    raw = frame
+                    frame = cv2.resize(frame, (int(self.target_width), int(self.target_height)))
                 ts = (time.monotonic() - start_wall) if self.is_live else (idx / self.fps)
                 yield FramePacket(
                     frame_index=idx,
                     timestamp_sec=ts,
                     frame=frame,
+                    raw_frame=raw,
                 )
                 idx += 1
         finally:

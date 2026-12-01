@@ -122,6 +122,9 @@ class VisionPipeline:
         self._gesture_extractor = None
         self._gesture_classifier = None
         self._emergency_monitor = None
+        self._roi_cfg: dict[str, Any] | None = None
+        self._smoothing_window = 5
+        self._hand_smoothers: dict[int, Any] = {}
 
         if mode in ("fall", "both"):
             self._init_fall_module()
@@ -129,20 +132,10 @@ class VisionPipeline:
             self._init_gesture_module()
 
     def _init_fall_module(self) -> None:
-        from src.fall_detection.pose_estimator import PoseEstimator
-
-        pose_cfg = self.fall_cfg.get("pose", {})
-        track_cfg = self.fall_cfg.get("tracking", {})
         kp_cfg = self.fall_cfg.get("keypoints", {})
         device_mode = str(self.sys_cfg.get("device", {}).get("mode", "auto"))
 
-        self._pose_estimator = PoseEstimator(
-            model_path=str(pose_cfg.get("model", "yolo11n-pose.pt")),
-            confidence=float(pose_cfg.get("confidence", 0.5)),
-            iou=float(pose_cfg.get("iou", 0.45)),
-            tracker=str(track_cfg.get("tracker", "botsort.yaml")),
-            device=device_mode,
-        )
+        self._ensure_pose_estimator()
         self._fall_extractor = FallFeatureExtractor(
             min_keypoint_confidence=float(kp_cfg.get("min_confidence", 0.3))
         )
@@ -225,6 +218,28 @@ class VisionPipeline:
                 min_confidence=float(em_cfg.get("min_confidence", 0.75)),
             )
 
+        roi_cfg = self.gesture_cfg.get("roi", {})
+        self._roi_cfg = roi_cfg if bool(roi_cfg.get("enabled", True)) else None
+        self._smoothing_window = int(smooth_cfg.get("window_size", 5))
+        if self._roi_cfg is not None:
+            self._ensure_pose_estimator()
+
+    def _ensure_pose_estimator(self) -> None:
+        """Dùng chung 1 YOLO Pose cho cả Fall Detection và định vị cổ tay của Hand Gesture."""
+        if self._pose_estimator is not None:
+            return
+        from src.fall_detection.pose_estimator import PoseEstimator
+
+        pose_cfg = self.fall_cfg.get("pose", {})
+        track_cfg = self.fall_cfg.get("tracking", {})
+        self._pose_estimator = PoseEstimator(
+            model_path=str(pose_cfg.get("model", "yolo11n-pose.pt")),
+            confidence=float(pose_cfg.get("confidence", 0.5)),
+            iou=float(pose_cfg.get("iou", 0.45)),
+            tracker=str(track_cfg.get("tracker", "botsort.yaml")),
+            device=str(self.sys_cfg.get("device", {}).get("mode", "auto")),
+        )
+
     def run(
         self,
         source: str | int,
@@ -235,10 +250,13 @@ class VisionPipeline:
         import cv2
 
         frame_cfg = self.sys_cfg.get("frame", {})
+        cam_cfg = self.sys_cfg.get("camera", {})
         video = VideoSource(
             source=source,
             target_width=frame_cfg.get("resize_width"),
             target_height=frame_cfg.get("resize_height"),
+            capture_width=cam_cfg.get("width"),
+            capture_height=cam_cfg.get("height"),
         )
         video.open()
 
@@ -257,12 +275,17 @@ class VisionPipeline:
             for pkt in video.frames():
                 annotated = pkt.frame.copy()
                 h, w = annotated.shape[:2]
+                raw = pkt.raw_frame if pkt.raw_frame is not None else pkt.frame
 
-                if self._pose_estimator is not None:
-                    self._process_fall_frame(annotated, pkt.timestamp_sec, (h, w))
+                persons = (
+                    self._pose_estimator.track(pkt.frame) if self._pose_estimator is not None else []
+                )
+
+                if self._fall_extractor is not None:
+                    self._process_fall_frame(annotated, pkt.timestamp_sec, (h, w), persons)
 
                 if self._hand_landmarker is not None:
-                    self._process_gesture_frame(annotated, pkt.timestamp_sec)
+                    self._process_gesture_frame(annotated, pkt.timestamp_sec, raw, persons)
 
                 if writer is not None:
                     writer.write(annotated)
@@ -289,7 +312,11 @@ class VisionPipeline:
         }
 
     def _process_fall_frame(
-        self, frame: np.ndarray, timestamp: float, frame_shape: tuple[int, int]
+        self,
+        frame: np.ndarray,
+        timestamp: float,
+        frame_shape: tuple[int, int],
+        persons: list[Any],
     ) -> None:
         import cv2
 
@@ -298,7 +325,6 @@ class VisionPipeline:
         assert self._geo_scorer is not None
         assert self._state_machine is not None
 
-        persons = self._pose_estimator.track(frame)
         for person in persons:
             hist = self._track_history.setdefault(
                 person.track_id, _TrackHistory(prev_timestamp=timestamp)
@@ -403,47 +429,66 @@ class VisionPipeline:
 
         self._state_machine.prune_stale_tracks(timestamp)
 
-    def _process_gesture_frame(self, frame: np.ndarray, timestamp: float) -> None:
+    def _process_gesture_frame(
+        self,
+        frame: np.ndarray,
+        timestamp: float,
+        raw_frame: np.ndarray | None = None,
+        persons: list[Any] | None = None,
+    ) -> None:
         import cv2
+        from src.hand_gesture.gesture_classifier import TemporalSmoother
+        from src.hand_gesture.roi import detect_hands_with_rois
 
         assert self._hand_landmarker is not None
         assert self._gesture_extractor is not None
         assert self._gesture_classifier is not None
 
-        hands = self._hand_landmarker.detect(frame)
-        if not hands and self._emergency_monitor is not None:
-            self._emergency_monitor.reset()
+        src_frame = raw_frame if raw_frame is not None else frame
+        hands = detect_hands_with_rois(
+            self._hand_landmarker, src_frame, frame.shape[:2], persons or [], self._roi_cfg
+        )
 
-        for idx, hand in enumerate(hands):
+        seen_keys = {h.key for h in hands}
+        for key in list(self._hand_smoothers):
+            if key not in seen_keys:
+                del self._hand_smoothers[key]
+                if self._emergency_monitor is not None:
+                    self._emergency_monitor.reset(key)
+
+        for row, assigned in enumerate(hands):
+            hand = assigned.detection
+            key, idx = assigned.key, assigned.person_id
             _draw_hand_landmarks(frame, hand.landmarks)
             feats = self._gesture_extractor.extract(hand.landmarks)
-            pred = self._gesture_classifier.predict(feats)
+            raw_pred = self._gesture_classifier.predict(feats, apply_smoothing=False)
+            smoother = self._hand_smoothers.setdefault(key, TemporalSmoother(self._smoothing_window))
+            label = smoother.update(raw_pred.label)
+            confidence = raw_pred.confidence
             if self._emergency_monitor is not None:
-                triggered, held = self._emergency_monitor.update(
-                    idx, pred.label, pred.confidence, timestamp
-                )
+                triggered, held = self._emergency_monitor.update(key, label, confidence, timestamp)
                 if triggered and self.alert_manager.can_trigger("EMERGENCY_GESTURE", person_id=idx):
                     evidence_path = None
                     if self._save_evidence:
                         self._evidence_dir.mkdir(parents=True, exist_ok=True)
-                        img_file = self._evidence_dir / f"emergency_hand{idx}_{int(timestamp * 1000)}.jpg"
+                        img_file = self._evidence_dir / f"emergency_id{idx}_{int(timestamp * 1000)}.jpg"
                         cv2.imwrite(str(img_file), frame)
                         evidence_path = str(img_file)
                     self.alert_manager.record_event(
                         event_type="EMERGENCY_GESTURE",
-                        confidence=pred.confidence,
+                        confidence=confidence,
                         person_id=idx,
                         evidence_path=evidence_path,
                         metadata={
-                            "label": pred.label,
+                            "label": label,
                             "handedness": hand.handedness,
                             "held_seconds": round(held, 2),
                         },
                     )
             cv2.putText(
                 frame,
-                f"Hand {idx}: {pred.label} ({pred.confidence:.2f})",
-                (10, 30 + idx * 30),
+                f"ID:{idx} {label} ({confidence:.2f})",
+                (10, 30 + row * 30),
                 cv2.FONT_HERSHEY_SIMPLEX,
                 0.7,
                 (255, 200, 0),

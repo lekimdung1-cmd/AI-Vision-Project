@@ -113,3 +113,12 @@ emergency:
   labels: ["OPEN_PALM"]      # Cử chỉ kích hoạt gọi khẩn cấp
   hold_seconds: 1.5          # Phải giữ liên tục >= 1.5s để tránh vẫy tay nhầm
   min_confidence: 0.75
+
+# ── Far-hand ROI (dò bàn tay xa trên frame gốc độ phân giải cao) ──
+roi:
+  enabled: true
+  roi_scale: 0.45            # Cạnh ROI = 0.45 x chiều dài thân người (pixel frame gốc)
+  min_side: 96
+  min_keypoint_confidence: 0.2
+  max_persons: 4             # Chỉ dò tay cho N người lớn nhất trong khung hình
+  fallback_full_frame: true  # Không thấy người/cổ tay -> dò toàn frame như cũ
