@@ -94,6 +94,41 @@ def evaluate_video_level(
     return compute_binary_metrics(np.asarray(y_true), np.asarray(y_pred))
 
 
+def tune_threshold_on_val(val_probs: np.ndarray, vid_val: np.ndarray) -> float:
+    """Tìm ngưỡng tối ưu trên tập Validation (không đụng tập Test)."""
+    if len(vid_val) == 0:
+        return 0.5
+    best_th = 0.5
+    best_score = (-1.0, -1.0)
+    for th in (0.40, 0.45, 0.50, 0.55, 0.60, 0.65):
+        m = evaluate_video_level(val_probs, vid_val, prob_threshold=th, min_consecutive_windows=2)
+        key = (float(m["f1_score"]), float(m["recall"]))
+        if key > best_score:
+            best_score = key
+            best_th = th
+    return best_th
+
+
+def evaluate_test_subsets(
+    probs: np.ndarray, y_test: np.ndarray, vid_test: np.ndarray, threshold: float
+) -> dict[str, object]:
+    """Đánh giá chi tiết trên tổng thể, riêng GMDCSA Subject 3 và riêng CAUCAFall."""
+    res: dict[str, object] = {
+        "threshold_used": threshold,
+        "window_level": compute_binary_metrics(y_test, (probs >= threshold).astype(int)),
+        "video_level_all": evaluate_video_level(probs, vid_test, prob_threshold=threshold, min_consecutive_windows=2),
+    }
+    is_cauca = np.array([str(v).startswith("CAUCA/") for v in vid_test])
+    if np.any(~is_cauca) and np.any(is_cauca):
+        res["video_level_gmdcsa_subject3"] = evaluate_video_level(
+            probs[~is_cauca], vid_test[~is_cauca], prob_threshold=threshold, min_consecutive_windows=2
+        )
+        res["video_level_caucafall"] = evaluate_video_level(
+            probs[is_cauca], vid_test[is_cauca], prob_threshold=threshold, min_consecutive_windows=2
+        )
+    return res
+
+
 def build_lstm_model(input_dim: int, hidden_dim: int, num_layers: int):
     import torch.nn as nn
 
@@ -244,17 +279,18 @@ def main() -> int:
     X_train, y_train = npz["X_train"], npz["y_train"]
     X_val, y_val = npz["X_val"], npz["y_val"]
     X_test, y_test, vid_test = npz["X_test"], npz["y_test"], npz["vid_test"]
+    vid_val = npz["vid_val"] if "vid_val" in npz else np.asarray([])
 
     # 1. Random Forest trên thống kê cửa sổ thời gian
     rf = RandomForestClassifier(
-        n_estimators=200, max_depth=12, class_weight="balanced", random_state=args.seed, n_jobs=-1
+        n_estimators=250, max_depth=14, class_weight="balanced", random_state=args.seed, n_jobs=-1
     )
     rf.fit(aggregate_window_features(X_train), y_train)
     joblib.dump(rf, out_dir / "fall_rf.pkl")
 
+    rf_val_probs = rf.predict_proba(aggregate_window_features(X_val))[:, 1]
+    rf_th = tune_threshold_on_val(rf_val_probs, vid_val)
     rf_test_probs = rf.predict_proba(aggregate_window_features(X_test))[:, 1]
-    rf_window_metrics = compute_binary_metrics(y_test, (rf_test_probs >= 0.5).astype(int))
-    rf_video_metrics = evaluate_video_level(rf_test_probs, vid_test, prob_threshold=0.5, min_consecutive_windows=2)
 
     # 2. PyTorch LSTM trên chuỗi thời gian (N, seq_len, 8)
     lstm_path = out_dir / "fall_lstm.pth"
@@ -265,9 +301,9 @@ def main() -> int:
         save_path=lstm_path, tag="LSTM",
         meta={"input_dim": int(X_train.shape[2]), "hidden_dim": args.hidden_dim},
     )
+    lstm_val_probs = predict_torch_probs(lstm_model, device, X_val)
+    lstm_th = tune_threshold_on_val(lstm_val_probs, vid_val)
     lstm_test_probs = predict_torch_probs(lstm_model, device, X_test)
-    lstm_window_metrics = compute_binary_metrics(y_test, (lstm_test_probs >= 0.5).astype(int))
-    lstm_video_metrics = evaluate_video_level(lstm_test_probs, vid_test, prob_threshold=0.5, min_consecutive_windows=2)
 
     report: dict[str, object] = {
         "test_set": "Held-out Test (GMDCSA Subject 3 + CAUCAFall Subject.9-10 nếu có)",
@@ -277,34 +313,37 @@ def main() -> int:
             "recall": 0.7619,
             "f1_score": 0.7805,
         },
-        "random_forest": {
-            "window_level": rf_window_metrics,
-            "video_level": rf_video_metrics,
-        },
-        "lstm": {
-            "window_level": lstm_window_metrics,
-            "video_level": lstm_video_metrics,
-        },
+        "random_forest": evaluate_test_subsets(rf_test_probs, y_test, vid_test, rf_th),
+        "lstm": evaluate_test_subsets(lstm_test_probs, y_test, vid_test, lstm_th),
     }
 
-    # 3. PyTorch ST-GCN trên đồ thị bộ xương (N, seq_len, 17, 5)
+    # 3. PyTorch ST-GCN trên đồ thị bộ xương (N, seq_len, 17, 5) + Lật ngang tăng x2 dữ liệu Train
     if "S_train" in npz and len(npz["S_train"]) > 0:
-        from src.fall_detection.stgcn import FallSTGCN
+        from src.fall_detection.stgcn import FallSTGCN, flip_skeleton_batch
 
-        S_train, S_val, S_test = npz["S_train"], npz["S_val"], npz["S_test"]
+        S_train_raw, S_val, S_test = npz["S_train"], npz["S_val"], npz["S_test"]
+        S_train_flipped = flip_skeleton_batch(S_train_raw)
+        S_train_aug = np.concatenate([S_train_raw, S_train_flipped], axis=0)
+        y_train_aug = np.concatenate([y_train, y_train], axis=0)
+
         stgcn_path = out_dir / "fall_stgcn.pth"
         stgcn_model, stgcn_dev = _train_torch_model(
-            FallSTGCN(in_channels=int(S_train.shape[3]), dropout=0.25),
-            S_train, y_train, S_val, y_val,
+            FallSTGCN(in_channels=int(S_train_raw.shape[3]), dropout=0.25),
+            S_train_aug, y_train_aug, S_val, y_val,
             epochs=args.epochs, batch_size=args.batch_size, lr=args.lr,
             save_path=stgcn_path, tag="ST-GCN",
-            meta={"in_channels": int(S_train.shape[3])},
+            meta={"in_channels": int(S_train_raw.shape[3])},
         )
+        stgcn_val_probs = predict_torch_probs(stgcn_model, stgcn_dev, S_val)
+        stgcn_th = tune_threshold_on_val(stgcn_val_probs, vid_val)
         stgcn_probs = predict_torch_probs(stgcn_model, stgcn_dev, S_test)
-        report["stgcn"] = {
-            "window_level": compute_binary_metrics(y_test, (stgcn_probs >= 0.5).astype(int)),
-            "video_level": evaluate_video_level(stgcn_probs, vid_test, prob_threshold=0.5, min_consecutive_windows=2),
-        }
+        report["stgcn"] = evaluate_test_subsets(stgcn_probs, y_test, vid_test, stgcn_th)
+
+        # 4. Ensemble (RF + ST-GCN)
+        ens_val_probs = 0.5 * rf_val_probs + 0.5 * stgcn_val_probs
+        ens_th = tune_threshold_on_val(ens_val_probs, vid_val)
+        ens_test_probs = 0.5 * rf_test_probs + 0.5 * stgcn_probs
+        report["ensemble_rf_stgcn"] = evaluate_test_subsets(ens_test_probs, y_test, vid_test, ens_th)
 
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
     print("\n=== TỔNG KẾT ĐÁNH GIÁ TRÊN TẬP TEST ĐỘC LẬP ===")

@@ -91,6 +91,23 @@ def normalize_skeleton_sequence(
     return out
 
 
+COCO_LR_SWAP_PAIRS: tuple[tuple[int, int], ...] = (
+    (1, 2), (3, 4), (5, 6), (7, 8), (9, 10), (11, 12), (13, 14), (15, 16)
+)
+
+
+def flip_skeleton_batch(S: np.ndarray) -> np.ndarray:
+    """Lật ngang đối xứng trái-phải chuỗi `(N, T, 17, 5)` để tăng gấp đôi dữ liệu train."""
+    flipped = S.copy()
+    flipped[..., 0] = -flipped[..., 0]  # Đảo dấu x_norm
+    flipped[..., 2] = -flipped[..., 2]  # Đảo dấu vận tốc dx
+    for left_idx, right_idx in COCO_LR_SWAP_PAIRS:
+        temp = flipped[:, :, left_idx, :].copy()
+        flipped[:, :, left_idx, :] = flipped[:, :, right_idx, :]
+        flipped[:, :, right_idx, :] = temp
+    return flipped
+
+
 class SpatialGraphConv(nn.Module):
     """Tích chập không gian trên đồ thị 3 phân vùng của bộ xương."""
 

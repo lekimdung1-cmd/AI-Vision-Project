@@ -111,7 +111,7 @@ def test_state_machine_ignores_static_lying_without_motion() -> None:
 
 def test_stgcn_skeleton_normalization_and_forward() -> None:
     import torch
-    from src.fall_detection.stgcn import FallSTGCN, normalize_skeleton_sequence
+    from src.fall_detection.stgcn import FallSTGCN, flip_skeleton_batch, normalize_skeleton_sequence
 
     kps = np.stack([_make_upright_keypoints() for _ in range(15)], axis=0)
     kps[:, 13, 2] = 0.05  # Khớp gối trái bị che khuất (< 0.3) -> phải bị mask về 0
@@ -120,6 +120,13 @@ def test_stgcn_skeleton_normalization_and_forward() -> None:
     skel = normalize_skeleton_sequence(kps, boxes, min_confidence=0.3)
     assert skel.shape == (15, 17, 5)
     assert np.all(skel[:, 13, :] == 0.0)
+
+    flipped = flip_skeleton_batch(skel[np.newaxis, ...])
+    assert flipped.shape == (1, 15, 17, 5)
+    # Khớp trái (13) bị che khuất sau khi lật phải đổi sang vị trí khớp phải (14)
+    assert np.all(flipped[0, :, 14, :] == 0.0)
+    # Vai trái (5) và vai phải (6) đối xứng nên đảo dấu x_norm
+    assert np.isclose(flipped[0, 0, 5, 0], -skel[0, 0, 6, 0], atol=1e-6)
 
     model = FallSTGCN(in_channels=5, dropout=0.0)
     model.eval()
