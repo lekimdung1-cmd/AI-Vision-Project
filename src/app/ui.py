@@ -1,4 +1,4 @@
-"""Giao diện Web cơ bản (Streamlit) cho AI Vision System.
+"""Giao diện Web (Streamlit) hỗ trợ xem trực tiếp Webcam/RTSP và phân tích video cho AI Vision System.
 
 Chạy bằng lệnh:
     streamlit run src/app/ui.py
@@ -17,22 +17,42 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 
+def _is_live_source(source: str) -> bool:
+    return source.isdigit() or source.lower().startswith(("rtsp://", "http://", "https://"))
+
+
 def main() -> None:
+    import cv2
     import streamlit as st
+    from src.alerts.telegram_notifier import TelegramNotifier
     from src.app.pipeline import VisionPipeline
 
     st.set_page_config(page_title="AI Vision System", layout="wide")
     st.title("AI Vision System – Fall Detection & Hand Gesture")
 
+    if "running" not in st.session_state:
+        st.session_state["running"] = False
+
     with st.sidebar:
         st.header("Cấu hình chạy")
-        mode = st.selectbox("Chế độ (Mode)", options=["fall", "gesture", "both"], index=0)
-        source_type = st.radio("Nguồn đầu vào", options=["Upload Video", "Đường dẫn / Webcam / RTSP"])
+        mode = st.selectbox("Chế độ (Mode)", options=["fall", "gesture", "both"], index=2)
+        source_type = st.radio("Nguồn đầu vào", options=["Webcam / RTSP / Đường dẫn", "Upload Video"])
+        save_output = st.checkbox("Lưu video kết quả (.mp4)", value=False)
 
         st.divider()
         st.subheader("Cảnh báo Telegram (tùy chọn)")
-        tg_token = st.text_input("TELEGRAM_BOT_TOKEN", value=os.environ.get("TELEGRAM_BOT_TOKEN", ""), type="password")
+        tg_token = st.text_input(
+            "TELEGRAM_BOT_TOKEN", value=os.environ.get("TELEGRAM_BOT_TOKEN", ""), type="password"
+        )
         tg_chat = st.text_input("TELEGRAM_CHAT_ID", value=os.environ.get("TELEGRAM_CHAT_ID", ""))
+        if st.button("Gửi thử Telegram", disabled=not (tg_token and tg_chat)):
+            ok = TelegramNotifier(bot_token=tg_token, chat_id=tg_chat).send_message(
+                "[AI VISION] Kết nối Telegram thành công."
+            )
+            if ok:
+                st.success("Đã gửi tin nhắn thử tới Telegram.")
+            else:
+                st.error("Gửi thất bại. Kiểm tra lại Bot Token, Chat ID hoặc mạng.")
 
     input_source: str | None = None
     if source_type == "Upload Video":
@@ -44,45 +64,102 @@ def main() -> None:
             tmp_file.write_bytes(uploaded.read())
             input_source = str(tmp_file)
     else:
-        input_source = st.text_input("Nhập đường dẫn video, số webcam (0) hoặc RTSP URL", value="0")
+        input_source = st.text_input(
+            "Nhập số webcam (0), RTSP URL (rtsp://...) hoặc đường dẫn file video", value="0"
+        ).strip()
 
-    if st.button("Chạy phân tích", type="primary", disabled=not input_source):
+    btn_col1, btn_col2 = st.columns([1, 1])
+    start_clicked = btn_col1.button(
+        "Bắt đầu giám sát / phân tích",
+        type="primary",
+        disabled=not input_source or st.session_state["running"],
+    )
+    stop_clicked = btn_col2.button("Dừng", disabled=not st.session_state["running"])
+
+    if stop_clicked:
+        st.session_state["running"] = False
+
+    if start_clicked and input_source:
         if tg_token:
             os.environ["TELEGRAM_BOT_TOKEN"] = tg_token
         if tg_chat:
             os.environ["TELEGRAM_CHAT_ID"] = tg_chat
 
-        out_video = Path("outputs/annotated_videos/ui_result.mp4")
-        with st.spinner("Đang xử lý video..."):
+        st.session_state["running"] = True
+        is_live = _is_live_source(input_source)
+        out_video = Path("outputs/annotated_videos/ui_result.mp4") if (save_output or not is_live) else None
+
+        m1, m2, m3, m4 = st.columns(4)
+        metric_frames = m1.empty()
+        metric_fps = m2.empty()
+        metric_res = m3.empty()
+        metric_events = m4.empty()
+        frame_slot = st.empty()
+
+        def _on_frame(bgr_frame, stats: dict) -> None:
+            rgb = cv2.cvtColor(bgr_frame, cv2.COLOR_BGR2RGB)
+            frame_slot.image(rgb, channels="RGB", use_container_width=True)
+            metric_frames.metric("Frames", stats["frame_index"])
+            metric_fps.metric("FPS", stats["fps"])
+            metric_res.metric("Độ phân giải gốc", stats["raw_size"])
+            metric_events.metric("Cảnh báo", stats["events_count"])
+
+        try:
             pipeline = VisionPipeline(mode=mode)
             summary = pipeline.run(
                 source=input_source,
                 display=False,
                 save_video_path=out_video,
+                on_frame=_on_frame,
+                stop_check=lambda: not st.session_state.get("running", False),
             )
+            st.session_state["last_summary"] = summary
+            st.session_state["last_video"] = str(out_video) if out_video and out_video.exists() else None
+        except Exception as exc:
+            st.error(f"Lỗi khi chạy pipeline: {exc}")
+        finally:
+            st.session_state["running"] = False
 
-        col1, col2 = st.columns(2)
-        col1.metric("Số frame đã xử lý", summary["processed_frames"])
-        col2.metric("Số sự kiện cảnh báo", summary["events_count"])
-
+    summary = st.session_state.get("last_summary")
+    if summary:
         events_file = Path(summary["events_json"])
         if events_file.exists():
             events_data = json.loads(events_file.read_text(encoding="utf-8"))
-            st.subheader("Danh sách sự kiện")
+            st.subheader(f"Danh sách sự kiện ({len(events_data)})")
             if events_data:
                 st.dataframe(events_data, use_container_width=True)
+                ev_imgs = [
+                    ev["evidence_path"]
+                    for ev in events_data[-6:]
+                    if ev.get("evidence_path") and Path(ev["evidence_path"]).exists()
+                ]
+                if ev_imgs:
+                    st.subheader("Ảnh minh chứng gần nhất")
+                    cols = st.columns(min(3, len(ev_imgs)))
+                    for i, img_p in enumerate(ev_imgs):
+                        cols[i % len(cols)].image(img_p, caption=Path(img_p).name, use_container_width=True)
             else:
                 st.info("Không phát hiện sự kiện cảnh báo nào.")
-            st.download_button(
+            dl1, dl2 = st.columns(2)
+            dl1.download_button(
                 "Tải events.json",
                 data=events_file.read_text(encoding="utf-8"),
                 file_name="events.json",
                 mime="application/json",
             )
+            csv_file = Path(summary["events_csv"])
+            if csv_file.exists():
+                dl2.download_button(
+                    "Tải events.csv",
+                    data=csv_file.read_text(encoding="utf-8"),
+                    file_name="events.csv",
+                    mime="text/csv",
+                )
 
-        if out_video.exists():
-            st.subheader("Video kết quả")
-            st.video(str(out_video))
+        last_vid = st.session_state.get("last_video")
+        if last_vid and Path(last_vid).exists():
+            st.subheader("Video kết quả đã lưu")
+            st.video(last_vid)
 
 
 if __name__ == "__main__":

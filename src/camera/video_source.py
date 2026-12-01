@@ -44,6 +44,8 @@ class VideoSource:
         )
         self._cap = None
         self.fps: float = 30.0
+        self.frame_width: int = 0
+        self.frame_height: int = 0
 
     def open(self) -> None:
         """Mở nguồn video (lazy-import OpenCV khi chạy thực tế)."""
@@ -60,9 +62,14 @@ class VideoSource:
             self._cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
             self._cap.set(cv2.CAP_PROP_FRAME_WIDTH, int(self.capture_width))
             self._cap.set(cv2.CAP_PROP_FRAME_HEIGHT, int(self.capture_height))
+        if self.is_live:
+            # Giảm độ trễ đệm OpenCV/FFmpeg trên luồng webcam và RTSP
+            self._cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
 
         raw_fps = float(self._cap.get(cv2.CAP_PROP_FPS) or 0.0)
         self.fps = raw_fps if raw_fps > 1.0 else 30.0
+        self.frame_width = int(self._cap.get(cv2.CAP_PROP_FRAME_WIDTH) or 0)
+        self.frame_height = int(self._cap.get(cv2.CAP_PROP_FRAME_HEIGHT) or 0)
 
     def frames(self) -> Iterator[FramePacket]:
         """Sinh lần lượt từng `FramePacket` và tự giải phóng tài nguyên khi kết thúc."""

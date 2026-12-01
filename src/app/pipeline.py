@@ -5,7 +5,8 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+import time
+from typing import Any, Callable
 import numpy as np
 
 from src.alerts.alert_manager import AlertManager
@@ -107,6 +108,7 @@ class VisionPipeline:
             camera_id=str(alerts_cfg.get("camera_id", "CAM_001")),
             cooldown_seconds=float(alerts_cfg.get("cooldown_seconds", 30.0)),
             notifier=notifier if notifier.is_configured else None,
+            auto_export=True,
         )
         self._save_evidence = bool(alerts_cfg.get("save_evidence", True))
         self._evidence_dir = resolve_path(str(alerts_cfg.get("evidence_dir", "outputs/events/evidence")))
@@ -245,8 +247,10 @@ class VisionPipeline:
         source: str | int,
         display: bool = True,
         save_video_path: str | Path | None = None,
+        on_frame: Callable[[np.ndarray, dict[str, Any]], None] | None = None,
+        stop_check: Callable[[], bool] | None = None,
     ) -> dict[str, Any]:
-        """Chạy pipeline trên video hoặc webcam và xuất báo cáo sự kiện."""
+        """Chạy pipeline trên video, webcam hoặc RTSP và xuất báo cáo sự kiện."""
         import cv2
 
         frame_cfg = self.sys_cfg.get("frame", {})
@@ -264,15 +268,20 @@ class VisionPipeline:
         if save_video_path is not None:
             out_path = resolve_path(save_video_path)
             out_path.parent.mkdir(parents=True, exist_ok=True)
-            w = int(frame_cfg.get("resize_width") or 640)
-            h = int(frame_cfg.get("resize_height") or 480)
+            w = int(frame_cfg.get("resize_width") or video.frame_width or 640)
+            h = int(frame_cfg.get("resize_height") or video.frame_height or 480)
             writer = cv2.VideoWriter(
                 str(out_path), cv2.VideoWriter_fourcc(*"mp4v"), video.fps, (w, h)
             )
 
         processed_frames = 0
+        fps_ema = 0.0
+        prev_wall = time.monotonic()
         try:
             for pkt in video.frames():
+                if stop_check is not None and stop_check():
+                    break
+
                 annotated = pkt.frame.copy()
                 h, w = annotated.shape[:2]
                 raw = pkt.raw_frame if pkt.raw_frame is not None else pkt.frame
@@ -287,8 +296,29 @@ class VisionPipeline:
                 if self._hand_landmarker is not None:
                     self._process_gesture_frame(annotated, pkt.timestamp_sec, raw, persons)
 
+                now_wall = time.monotonic()
+                dt_wall = max(now_wall - prev_wall, 1e-6)
+                prev_wall = now_wall
+                inst_fps = 1.0 / dt_wall
+                fps_ema = inst_fps if fps_ema == 0.0 else (0.9 * fps_ema + 0.1 * inst_fps)
+                hud = f"FPS:{fps_ema:4.1f} | RAW:{raw.shape[1]}x{raw.shape[0]} | {self.mode.upper()}"
+                cv2.putText(
+                    annotated, hud, (10, h - 12), cv2.FONT_HERSHEY_SIMPLEX, 0.55, (230, 230, 230), 2
+                )
+
                 if writer is not None:
                     writer.write(annotated)
+
+                if on_frame is not None:
+                    on_frame(
+                        annotated,
+                        {
+                            "frame_index": processed_frames + 1,
+                            "fps": round(fps_ema, 1),
+                            "raw_size": f"{raw.shape[1]}x{raw.shape[0]}",
+                            "events_count": len(self.alert_manager.events),
+                        },
+                    )
 
                 if display:
                     cv2.imshow("AI Vision System", annotated)
@@ -296,11 +326,14 @@ class VisionPipeline:
                         break
 
                 processed_frames += 1
+        except KeyboardInterrupt:
+            self.logger.info("Đã dừng pipeline theo yêu cầu người dùng (Ctrl+C).")
         finally:
             if writer is not None:
                 writer.release()
             if display:
                 cv2.destroyAllWindows()
+            self.alert_manager.flush()
 
         json_path = self.alert_manager.export_json()
         csv_path = self.alert_manager.export_csv()
@@ -387,6 +420,24 @@ class VisionPipeline:
                 person.track_id, score, timestamp, has_fall_motion=has_fall_motion
             )
 
+            x1, y1, x2, y2 = [int(v) for v in person.bbox]
+            color = (0, 0, 255) if state == FallState.FALL_CONFIRMED else (0, 255, 0)
+            _draw_body_pose(
+                frame,
+                person.keypoints,
+                min_conf=self._fall_extractor.min_keypoint_confidence,
+            )
+            cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
+            cv2.putText(
+                frame,
+                f"ID:{person.track_id} {state.value} ({score:.2f})",
+                (x1, max(y1 - 10, 20)),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.6,
+                color,
+                2,
+            )
+
             if state == FallState.FALL_CONFIRMED and self.alert_manager.can_trigger(
                 "FALL_CONFIRMED", person_id=person.track_id
             ):
@@ -409,25 +460,15 @@ class VisionPipeline:
                     },
                 )
 
-            x1, y1, x2, y2 = [int(v) for v in person.bbox]
-            color = (0, 0, 255) if state == FallState.FALL_CONFIRMED else (0, 255, 0)
-            _draw_body_pose(
-                frame,
-                person.keypoints,
-                min_conf=self._fall_extractor.min_keypoint_confidence,
-            )
-            cv2.rectangle(frame, (x1, y1), (x2, y2), color, 2)
-            cv2.putText(
-                frame,
-                f"ID:{person.track_id} {state.value} ({score:.2f})",
-                (x1, max(y1 - 10, 20)),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.6,
-                color,
-                2,
-            )
-
         self._state_machine.prune_stale_tracks(timestamp)
+        stale_tids = [
+            tid for tid, h in self._track_history.items() if (timestamp - h.prev_timestamp) > 15.0
+        ]
+        if stale_tids:
+            for tid in stale_tids:
+                del self._track_history[tid]
+            if self._fall_classifier is not None and hasattr(self._fall_classifier, "prune_stale_tracks"):
+                self._fall_classifier.prune_stale_tracks(set(self._track_history.keys()))
 
     def _process_gesture_frame(
         self,
@@ -465,32 +506,39 @@ class VisionPipeline:
             smoother = self._hand_smoothers.setdefault(key, TemporalSmoother(self._smoothing_window))
             label = smoother.update(raw_pred.label)
             confidence = raw_pred.confidence
+            triggered, held = False, 0.0
             if self._emergency_monitor is not None:
                 triggered, held = self._emergency_monitor.update(key, label, confidence, timestamp)
-                if triggered and self.alert_manager.can_trigger("EMERGENCY_GESTURE", person_id=idx):
-                    evidence_path = None
-                    if self._save_evidence:
-                        self._evidence_dir.mkdir(parents=True, exist_ok=True)
-                        img_file = self._evidence_dir / f"emergency_id{idx}_{int(timestamp * 1000)}.jpg"
-                        cv2.imwrite(str(img_file), frame)
-                        evidence_path = str(img_file)
-                    self.alert_manager.record_event(
-                        event_type="EMERGENCY_GESTURE",
-                        confidence=confidence,
-                        person_id=idx,
-                        evidence_path=evidence_path,
-                        metadata={
-                            "label": label,
-                            "handedness": hand.handedness,
-                            "held_seconds": round(held, 2),
-                        },
-                    )
+
+            text = f"ID:{idx} {label} ({confidence:.2f})"
+            if self._emergency_monitor is not None and held > 0.0:
+                text += f" HOLD:{held:.1f}/{self._emergency_monitor.hold_seconds:.1f}s"
+            text_color = (0, 0, 255) if triggered else (255, 200, 0)
             cv2.putText(
                 frame,
-                f"ID:{idx} {label} ({confidence:.2f})",
+                text,
                 (10, 30 + row * 30),
                 cv2.FONT_HERSHEY_SIMPLEX,
                 0.7,
-                (255, 200, 0),
+                text_color,
                 2,
             )
+
+            if triggered and self.alert_manager.can_trigger("EMERGENCY_GESTURE", person_id=idx):
+                evidence_path = None
+                if self._save_evidence:
+                    self._evidence_dir.mkdir(parents=True, exist_ok=True)
+                    img_file = self._evidence_dir / f"emergency_id{idx}_{int(timestamp * 1000)}.jpg"
+                    cv2.imwrite(str(img_file), frame)
+                    evidence_path = str(img_file)
+                self.alert_manager.record_event(
+                    event_type="EMERGENCY_GESTURE",
+                    confidence=confidence,
+                    person_id=idx,
+                    evidence_path=evidence_path,
+                    metadata={
+                        "label": label,
+                        "handedness": hand.handedness,
+                        "held_seconds": round(held, 2),
+                    },
+                )

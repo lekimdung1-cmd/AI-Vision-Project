@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 from pathlib import Path
 import threading
@@ -10,6 +11,8 @@ from typing import Any
 import urllib.error
 import urllib.request
 from uuid import uuid4
+
+_logger = logging.getLogger("ai_vision.telegram")
 
 
 def _load_dotenv_if_needed(env_path: Path | None = None) -> None:
@@ -41,6 +44,7 @@ class TelegramNotifier:
         self.bot_token = (bot_token if bot_token is not None else os.environ.get("TELEGRAM_BOT_TOKEN", "")).strip()
         self.chat_id = (chat_id if chat_id is not None else os.environ.get("TELEGRAM_CHAT_ID", "")).strip()
         self.timeout_sec = float(timeout_sec)
+        self._threads: list[threading.Thread] = []
 
     @property
     def is_configured(self) -> bool:
@@ -60,7 +64,8 @@ class TelegramNotifier:
         try:
             with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
                 return 200 <= resp.status < 300
-        except (urllib.error.URLError, OSError):
+        except (urllib.error.URLError, OSError) as exc:
+            _logger.warning("Không gửi được Telegram message: %s", exc)
             return False
 
     def send_photo(self, photo_path: str | Path, caption: str = "") -> bool:
@@ -100,7 +105,8 @@ class TelegramNotifier:
         try:
             with urllib.request.urlopen(req, timeout=self.timeout_sec) as resp:
                 return 200 <= resp.status < 300
-        except (urllib.error.URLError, OSError):
+        except (urllib.error.URLError, OSError) as exc:
+            _logger.warning("Không gửi được Telegram message: %s", exc)
             return False
 
     def notify_event(self, event: Any, async_send: bool = True) -> bool:
@@ -122,6 +128,16 @@ class TelegramNotifier:
             return self.send_message(text)
 
         if async_send:
-            threading.Thread(target=_dispatch, daemon=True).start()
+            self._threads = [t for t in self._threads if t.is_alive()]
+            t = threading.Thread(target=_dispatch, daemon=True)
+            t.start()
+            self._threads.append(t)
             return True
         return _dispatch()
+
+    def flush(self, timeout_sec: float = 5.0) -> None:
+        """Chờ các luồng gửi Telegram đang chạy hoàn tất trước khi thoát chương trình."""
+        for t in list(self._threads):
+            if t.is_alive():
+                t.join(timeout=timeout_sec)
+        self._threads = [t for t in self._threads if t.is_alive()]

@@ -76,6 +76,9 @@ joblib>=1.3.0
 # Pillow: Image file I/O
 Pillow>=9.0.0
 
+# Streamlit: Web UI giám sát trực tiếp & phân tích video
+streamlit>=1.32.0
+
 # ── Logging & Monitoring ─────────────────────────────────────
 # coloredlogs: Colored console logging (đã có trong env)
 coloredlogs>=15.0.0

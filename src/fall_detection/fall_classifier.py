@@ -132,6 +132,13 @@ class STGCNFallClassifier:
             tensor = torch.from_numpy(skel).unsqueeze(0).to(self.device)
             return float(torch.sigmoid(self.model(tensor)).item())
 
+    def prune_stale_tracks(self, active_ids: set[int]) -> None:
+        """Xóa buffer keypoints và bbox của các track không còn hoạt động."""
+        for buf in (self._kp_buffers, self._box_buffers):
+            for tid in list(buf.keys()):
+                if tid not in active_ids:
+                    del buf[tid]
+
 
 class EnsembleFallClassifier:
     """Kết hợp xác suất từ Random Forest (40 đặc trưng) và ST-GCN (đồ thị 17 khớp)."""
@@ -163,3 +170,8 @@ class EnsembleFallClassifier:
         if p_rf is None or p_stgcn is None:
             return p_rf if p_rf is not None else p_stgcn
         return float(self.w_rf * p_rf + (1.0 - self.w_rf) * p_stgcn)
+
+    def prune_stale_tracks(self, active_ids: set[int]) -> None:
+        """Xóa buffer của các track đã biến mất ở cả RF và ST-GCN."""
+        self.rf.prune_stale_tracks(active_ids)
+        self.stgcn.prune_stale_tracks(active_ids)

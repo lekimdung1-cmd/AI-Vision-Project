@@ -7,10 +7,15 @@ các thư viện cốt lõi để xác nhận tính tương thích trước khi 
 from __future__ import annotations
 
 import importlib
+import os
+from pathlib import Path
 import platform
 import sys
 from typing import Optional
 
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 CORE_PACKAGES = [
     "torch",
@@ -24,7 +29,19 @@ CORE_PACKAGES = [
     "pandas",
     "yaml",
     "joblib",
+    "streamlit",
     "pytest",
+]
+
+REQUIRED_FILES = [
+    "configs/system_config.yaml",
+    "configs/fall_config.yaml",
+    "configs/gesture_config.yaml",
+    "models/fall_detection/fall_rf.pkl",
+    "models/fall_detection/fall_stgcn.pth",
+    "models/hand_gesture/gesture_rf.pkl",
+    "models/hand_gesture/label_encoder.pkl",
+    "models/hand_gesture/hand_landmarker.task",
 ]
 
 
@@ -76,8 +93,21 @@ def main() -> int:
     else:
         print("PyTorch chưa được cài đặt trong môi trường hiện tại.")
 
+    print("-" * 60)
+    missing_files = 0
+    for rel in REQUIRED_FILES:
+        p = PROJECT_ROOT / rel
+        if p.exists():
+            size_kb = p.stat().st_size / 1024.0
+            print(f"[OK     ] {rel:42} ({size_kb:7.1f} KB)")
+        else:
+            print(f"[MISSING] {rel:42}")
+            missing_files += 1
+
+    tg_ready = bool(os.environ.get("TELEGRAM_BOT_TOKEN") and os.environ.get("TELEGRAM_CHAT_ID"))
+    print(f"[{'OK     ' if tg_ready else 'OPT    '}] Telegram env (TELEGRAM_BOT_TOKEN/CHAT_ID) -> {'configured' if tg_ready else 'chưa cấu hình'}")
     print("=" * 60)
-    return 0 if missing_count == 0 else 1
+    return 0 if (missing_count == 0 and missing_files == 0) else 1
 
 
 if __name__ == "__main__":
