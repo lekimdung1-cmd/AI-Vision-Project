@@ -82,11 +82,11 @@ fusion:
 # ── State Machine ────────────────────────────────────────────
 state_machine:
   # NORMAL → POSSIBLE_FALL
-  possible_fall_threshold: 0.5     # Fused score phải vượt ngưỡng này
+  possible_fall_threshold: 0.45    # Fused score phải vượt ngưỡng này
   possible_fall_min_frames: 3      # Phải duy trì threshold qua bao nhiêu frames
   
   # POSSIBLE_FALL → FALL_CONFIRMED
-  fall_confirm_threshold: 0.70     # Fused score cho FALL_CONFIRMED
+  fall_confirm_threshold: 0.58     # Khớp với điểm tối ưu của Ensemble (RF + ST-GCN)
   fall_confirm_dwell_time: 0.5     # Phải duy trì bao nhiêu giây (0.5s ~ 15 frames để bắt kịp cú ngã nhanh)
   
   # FALL_CONFIRMED → RECOVERING
