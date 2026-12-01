@@ -107,11 +107,14 @@ class EmergencyGestureMonitor:
         emergency_labels: tuple[str, ...] | list[str] = ("OPEN_PALM",),
         hold_seconds: float = 1.5,
         min_confidence: float = 0.75,
+        max_gap_seconds: float = 0.0,
     ) -> None:
         self.emergency_labels = set(emergency_labels)
         self.hold_seconds = float(hold_seconds)
         self.min_confidence = float(min_confidence)
+        self.max_gap_seconds = max(0.0, float(max_gap_seconds))
         self._hold_start: dict[int, float] = {}
+        self._last_valid: dict[int, float] = {}
 
     def update(
         self,
@@ -128,14 +131,28 @@ class EmergencyGestureMonitor:
         if label in self.emergency_labels and confidence >= self.min_confidence:
             if hand_index not in self._hold_start:
                 self._hold_start[hand_index] = timestamp_sec
+            self._last_valid[hand_index] = timestamp_sec
             held = max(0.0, timestamp_sec - self._hold_start[hand_index])
             return held >= self.hold_seconds, held
 
+        # Chịu đựng 1-2 frame chớp/tụt confidence (UNKNOWN hoặc thấp hơn ngưỡng) trong giới hạn max_gap_seconds
+        if (
+            hand_index in self._hold_start
+            and self.max_gap_seconds > 0.0
+            and (label in self.emergency_labels or label == "UNKNOWN")
+            and (timestamp_sec - self._last_valid.get(hand_index, -1e9)) <= self.max_gap_seconds
+        ):
+            held = max(0.0, timestamp_sec - self._hold_start[hand_index])
+            return False, held
+
         self._hold_start.pop(hand_index, None)
+        self._last_valid.pop(hand_index, None)
         return False, 0.0
 
     def reset(self, hand_index: int | None = None) -> None:
         if hand_index is None:
             self._hold_start.clear()
+            self._last_valid.clear()
         else:
             self._hold_start.pop(hand_index, None)
+            self._last_valid.pop(hand_index, None)

@@ -75,3 +75,22 @@ def test_emergency_gesture_monitor_requires_hold() -> None:
     # Đổi sang cử chỉ khác -> reset bộ đếm
     assert mon.update(0, "FIST", 0.95, 1.8) == (False, 0.0)
     assert mon.update(0, "OPEN_PALM", 0.90, 2.0) == (False, 0.0)
+
+
+def test_emergency_gesture_monitor_tolerates_brief_blink() -> None:
+    mon = EmergencyGestureMonitor(
+        emergency_labels=["OPEN_PALM"],
+        hold_seconds=1.5,
+        min_confidence=0.55,
+        max_gap_seconds=0.5,
+    )
+    assert mon.update(0, "OPEN_PALM", 0.80, 0.0) == (False, 0.0)
+    assert mon.update(0, "OPEN_PALM", 0.80, 0.8) == (False, 0.8)
+    # Chớp UNKNOWN 0.2s không được reset bộ đếm
+    trig, held = mon.update(0, "UNKNOWN", 0.40, 1.0)
+    assert trig is False and held >= 0.99
+    # Giữ tiếp đến 1.6s -> kích hoạt
+    trig, held = mon.update(0, "OPEN_PALM", 0.70, 1.6)
+    assert trig is True and held >= 1.5
+    # Đổi hẳn sang FIST vẫn reset ngay
+    assert mon.update(0, "FIST", 0.90, 1.7) == (False, 0.0)

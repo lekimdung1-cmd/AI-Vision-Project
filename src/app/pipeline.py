@@ -127,6 +127,9 @@ class VisionPipeline:
         self._roi_cfg: dict[str, Any] | None = None
         self._smoothing_window = 5
         self._hand_smoothers: dict[int, Any] = {}
+        self._hand_conf_hist: dict[int, deque[float]] = {}
+        self._hand_last_seen: dict[int, float] = {}
+        self._hand_grace_seconds = 0.5
 
         if mode in ("fall", "both"):
             self._init_fall_module()
@@ -213,11 +216,13 @@ class VisionPipeline:
             smoothing_window=int(smooth_cfg.get("window_size", 5)),
         )
         em_cfg = self.gesture_cfg.get("emergency", {})
+        self._hand_grace_seconds = float(em_cfg.get("max_gap_seconds", 0.5))
         if bool(em_cfg.get("enabled", True)):
             self._emergency_monitor = EmergencyGestureMonitor(
                 emergency_labels=em_cfg.get("labels", ["OPEN_PALM"]),
                 hold_seconds=float(em_cfg.get("hold_seconds", 1.5)),
-                min_confidence=float(em_cfg.get("min_confidence", 0.75)),
+                min_confidence=float(em_cfg.get("min_confidence", 0.55)),
+                max_gap_seconds=self._hand_grace_seconds,
             )
 
         roi_cfg = self.gesture_cfg.get("roi", {})
@@ -492,20 +497,32 @@ class VisionPipeline:
 
         seen_keys = {h.key for h in hands}
         for key in list(self._hand_smoothers):
-            if key not in seen_keys:
+            if key not in seen_keys and (timestamp - self._hand_last_seen.get(key, 0.0)) > self._hand_grace_seconds:
                 del self._hand_smoothers[key]
+                self._hand_conf_hist.pop(key, None)
+                self._hand_last_seen.pop(key, None)
                 if self._emergency_monitor is not None:
                     self._emergency_monitor.reset(key)
 
+        raw_h, raw_w = src_frame.shape[:2]
+        iso_scale = float(max(raw_w, raw_h, 1))
         for row, assigned in enumerate(hands):
             hand = assigned.detection
             key, idx = assigned.key, assigned.person_id
+            self._hand_last_seen[key] = timestamp
             _draw_hand_landmarks(frame, hand.landmarks)
-            feats = self._gesture_extractor.extract(hand.landmarks)
+
+            # Đưa (x, y) về tỷ lệ pixel vuông 1:1 để tránh méo hình trên cam 16:9 / điện thoại dọc 9:16
+            iso_lm = np.asarray(hand.landmarks, dtype=np.float32).copy()
+            iso_lm[:, 0] *= raw_w / iso_scale
+            iso_lm[:, 1] *= raw_h / iso_scale
+            feats = self._gesture_extractor.extract(iso_lm)
             raw_pred = self._gesture_classifier.predict(feats, apply_smoothing=False)
             smoother = self._hand_smoothers.setdefault(key, TemporalSmoother(self._smoothing_window))
             label = smoother.update(raw_pred.label)
-            confidence = raw_pred.confidence
+            conf_buf = self._hand_conf_hist.setdefault(key, deque(maxlen=self._smoothing_window))
+            conf_buf.append(float(raw_pred.confidence))
+            confidence = float(sum(conf_buf) / len(conf_buf))
             triggered, held = False, 0.0
             if self._emergency_monitor is not None:
                 triggered, held = self._emergency_monitor.update(key, label, confidence, timestamp)

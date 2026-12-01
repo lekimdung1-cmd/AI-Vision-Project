@@ -207,7 +207,7 @@ def detect_hands_with_rois(
             if not dup:
                 kept.append(cand)
         results = [AssignedHand(key=c[1], person_id=c[2], detection=c[3]) for c in kept]
-        if any_roi:
+        if results:
             return results
 
     if roi_cfg is None or bool(cfg.get("fallback_full_frame", True)):

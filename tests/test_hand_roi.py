@@ -100,3 +100,17 @@ def test_detect_hands_falls_back_to_full_frame_without_persons() -> None:
     hands = detect_hands_with_rois(lm, raw, (480, 640), [], {"enabled": True})
     assert [h.key for h in hands] == [-1]
     assert lm.full_calls == 1 and not lm.roi_calls
+
+
+def test_detect_hands_falls_back_when_roi_misses() -> None:
+    class _EmptyRoiLandmarker(_FakeLandmarker):
+        def detect_in_roi(self, frame: np.ndarray, box: tuple[int, int, int, int]) -> list[_Det]:
+            self.roi_calls.append(box)
+            return []
+
+    raw = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    person = _Person(1, [260, 100, 380, 400], _person_kps())
+    lm = _EmptyRoiLandmarker()
+    hands = detect_hands_with_rois(lm, raw, (480, 640), [person], {"enabled": True})
+    assert len(hands) == 1
+    assert len(lm.roi_calls) == 2 and lm.full_calls == 1
