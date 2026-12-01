@@ -152,29 +152,37 @@ class VisionPipeline:
         clf_cfg = self.fall_cfg.get("classifier", {})
         clf_type = str(clf_cfg.get("type", "rule_based"))
         seq_len = int(self.fall_cfg.get("buffer", {}).get("sequence_length", 15))
-        if clf_type == "stgcn":
-            stgcn_path = resolve_path(str(clf_cfg.get("stgcn_path", "models/fall_detection/fall_stgcn.pth")))
-            if stgcn_path.exists():
-                from src.fall_detection.fall_classifier import STGCNFallClassifier
+        rf_path = resolve_path(str(clf_cfg.get("model_path", "models/fall_detection/fall_rf.pkl")))
+        stgcn_path = resolve_path(str(clf_cfg.get("stgcn_path", "models/fall_detection/fall_stgcn.pth")))
 
-                self._fall_classifier = STGCNFallClassifier(
-                    stgcn_path,
-                    seq_len=seq_len,
-                    min_confidence=float(kp_cfg.get("min_confidence", 0.3)),
-                    device=device_mode,
-                )
-                self.logger.info("Đã nạp ST-GCN FallClassifier: %s", stgcn_path)
-            else:
-                self.logger.warning("Không thấy %s, dùng GeometricScorer baseline.", stgcn_path)
-        elif clf_type == "random_forest":
-            rf_path = resolve_path(str(clf_cfg.get("model_path", "models/fall_detection/fall_rf.pkl")))
-            if rf_path.exists():
-                from src.fall_detection.fall_classifier import FallClassifier
+        if clf_type == "ensemble" and rf_path.exists() and stgcn_path.exists():
+            from src.fall_detection.fall_classifier import EnsembleFallClassifier
 
-                self._fall_classifier = FallClassifier(rf_path, seq_len=seq_len)
-                self.logger.info("Đã nạp Random Forest FallClassifier: %s", rf_path)
-            else:
-                self.logger.warning("Không thấy %s, dùng GeometricScorer baseline.", rf_path)
+            self._fall_classifier = EnsembleFallClassifier(
+                rf_path,
+                stgcn_path,
+                seq_len=seq_len,
+                min_confidence=float(kp_cfg.get("min_confidence", 0.3)),
+                device=device_mode,
+            )
+            self.logger.info("Đã nạp Ensemble (RF + ST-GCN) FallClassifier.")
+        elif clf_type == "stgcn" and stgcn_path.exists():
+            from src.fall_detection.fall_classifier import STGCNFallClassifier
+
+            self._fall_classifier = STGCNFallClassifier(
+                stgcn_path,
+                seq_len=seq_len,
+                min_confidence=float(kp_cfg.get("min_confidence", 0.3)),
+                device=device_mode,
+            )
+            self.logger.info("Đã nạp ST-GCN FallClassifier: %s", stgcn_path)
+        elif clf_type in ("random_forest", "ensemble") and rf_path.exists():
+            from src.fall_detection.fall_classifier import FallClassifier
+
+            self._fall_classifier = FallClassifier(rf_path, seq_len=seq_len)
+            self.logger.info("Đã nạp Random Forest FallClassifier: %s", rf_path)
+        elif clf_type != "rule_based":
+            self.logger.warning("Không tìm thấy model checkpoint (%s), dùng GeometricScorer baseline.", clf_type)
 
     def _init_gesture_module(self) -> None:
         from src.hand_gesture.feature_extractor import GestureFeatureExtractor
@@ -324,7 +332,11 @@ class VisionPipeline:
             geo_score = self._geo_scorer.score(feats)
             ml_prob = None
             if self._fall_classifier is not None:
-                if hasattr(self._fall_classifier, "_kp_buffers"):
+                if hasattr(self._fall_classifier, "rf"):
+                    ml_prob = self._fall_classifier.update_and_predict(
+                        person.track_id, feats, person.keypoints, person.bbox
+                    )
+                elif hasattr(self._fall_classifier, "_kp_buffers"):
                     ml_prob = self._fall_classifier.update_and_predict(
                         person.track_id, person.keypoints, person.bbox
                     )

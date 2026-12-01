@@ -45,12 +45,14 @@ Dự án xây dựng hệ thống Computer Vision gồm **2 module AI độc l�
 | Mô hình | Accuracy | Precision | Recall | F1-score | TP / FP / TN / FN | Tỷ lệ bỏ sót |
 |---------|----------|-----------|--------|----------|-------------------|-------------|
 | Baseline Geometric (Rule-based) | 79.07% | 80.00% | 76.19% | 78.05% | 16 / 4 / 18 / 5 | 23.81% |
-| **Random Forest (`fall_rf.pkl`)** ⭐ | **93.02%** | **90.91%** | **95.24%** | **93.02%** | **20 / 2 / 20 / 1** | **4.76%** |
-| PyTorch LSTM (`fall_lstm.pth`) | 79.07% | 70.00% | 100.00% | 82.35% | 21 / 9 / 13 / 0 | 0.00% |
+| PyTorch LSTM (`fall_lstm.pth`) | 83.72% | 75.00% | **100.00%** | 85.71% | 21 / 7 / 15 / 0 | **0.00%** |
+| PyTorch ST-GCN (`fall_stgcn.pth`) | 90.70% | 84.00% | **100.00%** | 91.30% | 21 / 4 / 18 / 0 | **0.00%** |
+| Random Forest (`fall_rf.pkl`) | **93.02%** | **90.91%** | 95.24% | 93.02% | 20 / 2 / 20 / 1 | 4.76% |
+| **Ensemble (`RF + ST-GCN`)** ⭐ | **93.02%** | 87.50% | **100.00%** | **93.33%** | **21 / 3 / 19 / 0** | **0.00%** |
 
 **Nhận xét kỹ thuật**:
-- **Random Forest** trên thống kê cửa sổ 15 frames đạt hiệu năng cân bằng và cao nhất (**93.02% F1**), giảm mạnh cả báo nhầm (`FP: 4 → 2`) lẫn bỏ sót (`FN: 5 → 1`).
-- **LSTM** đạt `Recall 100%` nhưng bị overfit nhẹ do lượng video Fall trong tập train còn ít (`1,046` windows), dẫn đến `FP = 9`. Vì vậy hệ thống chọn **`fall_rf.pkl`** làm mô hình chính thức.
+- **ST-GCN** vượt trội rõ rệt so với LSTM (`91.30%` vs `85.71% F1`, `FP` giảm từ `7 → 4`, giữ nguyên **0% bỏ sót**).
+- **Ensemble (`RF + ST-GCN`)** kết hợp thống kê động học của Random Forest với đồ thị 17 khớp của ST-GCN đạt kết quả cao nhất (**93.33% F1**, **100% Recall / 0% bỏ sót** — bắt trọn 21/21 ca ngã mà chỉ 3 ca báo nhầm trên 22 video bình thường), được chọn làm cấu hình mặc định trong `fall_config.yaml`.
 
 ### 3.2. Module Hand Gesture (Test trên `hagrid_s4` – 300 mẫu, 6 lớp)
 

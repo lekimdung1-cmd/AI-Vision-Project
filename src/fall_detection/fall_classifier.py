@@ -129,3 +129,33 @@ class STGCNFallClassifier:
         with torch.no_grad():
             tensor = torch.from_numpy(skel).unsqueeze(0).to(self.device)
             return float(torch.sigmoid(self.model(tensor)).item())
+
+
+class EnsembleFallClassifier:
+    """Kết hợp xác suất từ Random Forest (40 đặc trưng) và ST-GCN (đồ thị 17 khớp)."""
+
+    def __init__(
+        self,
+        rf_path: str | Path,
+        stgcn_path: str | Path,
+        seq_len: int = 15,
+        min_confidence: float = 0.3,
+        device: str = "auto",
+    ) -> None:
+        self.rf = FallClassifier(rf_path, seq_len=seq_len)
+        self.stgcn = STGCNFallClassifier(
+            stgcn_path, seq_len=seq_len, min_confidence=min_confidence, device=device
+        )
+
+    def update_and_predict(
+        self,
+        track_id: int,
+        feats: FallFeatures,
+        keypoints: np.ndarray,
+        bbox: list[float] | np.ndarray,
+    ) -> float | None:
+        p_rf = self.rf.update_and_predict(track_id, feats)
+        p_stgcn = self.stgcn.update_and_predict(track_id, keypoints, bbox)
+        if p_rf is None or p_stgcn is None:
+            return p_rf if p_rf is not None else p_stgcn
+        return float(0.5 * p_rf + 0.5 * p_stgcn)
