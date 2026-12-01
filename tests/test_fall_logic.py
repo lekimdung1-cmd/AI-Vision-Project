@@ -126,7 +126,7 @@ def test_stgcn_skeleton_normalization_and_forward() -> None:
     # Khớp trái (13) bị che khuất sau khi lật phải đổi sang vị trí khớp phải (14)
     assert np.all(flipped[0, :, 14, :] == 0.0)
     # Vai trái (5) và vai phải (6) đối xứng nên đảo dấu x_norm
-    assert np.isclose(flipped[0, 0, 5, 0], -skel[0, 0, 6, 0], atol=1e-6)
+    assert np.isclose(flipped[0, 0, 5, 0], -skel[0, 6, 0], atol=1e-6)
 
     model = FallSTGCN(in_channels=5, dropout=0.0)
     model.eval()
