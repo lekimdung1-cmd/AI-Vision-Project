@@ -9,7 +9,8 @@
 # ── MediaPipe Hand Landmarker ────────────────────────────────
 mediapipe:
   model_path: "models/hand_gesture/hand_landmarker.task"
-  # Download từ: https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task
+  recognizer_model_path: "models/hand_gesture/gesture_recognizer.task"
+  # Download từ Google MediaPipe (Apache 2.0, tự động tải nếu thiếu)
   
   num_hands: 2              # Số tay phát hiện tối đa (1 hoặc 2)
   min_hand_detection_confidence: 0.35 # Hạ xuống 0.35 để bắt ổn định trên webcam/điện thoại & tầm xa
@@ -42,7 +43,7 @@ features:
   
 # ── Classifier ───────────────────────────────────────────────
 classifier:
-  type: "random_forest"    # random_forest | mlp (RF đạt 89.11% Acc, OPEN_PALM 93.37% F1 trên 1,993 mẫu gồm far-aug)
+  type: "mediapipe"        # mediapipe (Google pre-trained, khuyên dùng) | random_forest | mlp
   
   # Random Forest hyperparameters
   random_forest:

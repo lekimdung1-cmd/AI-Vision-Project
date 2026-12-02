@@ -39,9 +39,7 @@ REQUIRED_FILES = [
     "configs/gesture_config.yaml",
     "models/fall_detection/fall_rf.pkl",
     "models/fall_detection/fall_stgcn.pth",
-    "models/hand_gesture/gesture_rf.pkl",
-    "models/hand_gesture/label_encoder.pkl",
-    "models/hand_gesture/hand_landmarker.task",
+    "models/hand_gesture/gesture_recognizer.task",
 ]
 
 

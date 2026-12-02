@@ -183,38 +183,57 @@ class VisionPipeline:
             self.logger.warning("Không tìm thấy model checkpoint (%s), dùng GeometricScorer baseline.", clf_type)
 
     def _init_gesture_module(self) -> None:
-        from src.hand_gesture.feature_extractor import GestureFeatureExtractor
-        from src.hand_gesture.gesture_classifier import EmergencyGestureMonitor, GestureClassifier
-        from src.hand_gesture.hand_landmarker import HandLandmarkerWrapper
+        from src.hand_gesture.gesture_classifier import EmergencyGestureMonitor
+        from src.hand_gesture.hand_landmarker import GestureRecognizerWrapper, HandLandmarkerWrapper
 
         mp_cfg = self.gesture_cfg.get("mediapipe", {})
         clf_cfg = self.gesture_cfg.get("classifier", {})
         pred_cfg = self.gesture_cfg.get("prediction", {})
         smooth_cfg = self.gesture_cfg.get("smoothing", {})
+        unknown_label = str(self.gesture_cfg.get("gestures", {}).get("unknown_label", "UNKNOWN"))
+        conf_th = float(pred_cfg.get("confidence_threshold", 0.55))
 
-        self._hand_landmarker = HandLandmarkerWrapper(
-            model_path=str(mp_cfg.get("model_path", "models/hand_gesture/hand_landmarker.task")),
-            num_hands=int(mp_cfg.get("num_hands", 2)),
-            min_detection_confidence=float(mp_cfg.get("min_hand_detection_confidence", 0.5)),
-            min_presence_confidence=float(mp_cfg.get("min_hand_presence_confidence", 0.5)),
-            min_tracking_confidence=float(mp_cfg.get("min_tracking_confidence", 0.5)),
-        )
-        self._gesture_extractor = GestureFeatureExtractor()
+        clf_type = str(clf_cfg.get("type", "mediapipe"))
+        if clf_type == "mediapipe":
+            self._hand_landmarker = GestureRecognizerWrapper(
+                model_path=str(
+                    mp_cfg.get("recognizer_model_path", "models/hand_gesture/gesture_recognizer.task")
+                ),
+                num_hands=int(mp_cfg.get("num_hands", 2)),
+                min_detection_confidence=float(mp_cfg.get("min_hand_detection_confidence", 0.35)),
+                min_presence_confidence=float(mp_cfg.get("min_hand_presence_confidence", 0.35)),
+                min_tracking_confidence=float(mp_cfg.get("min_tracking_confidence", 0.35)),
+                min_gesture_score=conf_th,
+                unknown_label=unknown_label,
+            )
+            self._gesture_extractor = None
+            self._gesture_classifier = None
+            self.logger.info("Đã nạp Google MediaPipe GestureRecognizer (pre-trained).")
+        else:
+            from src.hand_gesture.feature_extractor import GestureFeatureExtractor
+            from src.hand_gesture.gesture_classifier import GestureClassifier
 
-        clf_type = str(clf_cfg.get("type", "random_forest"))
-        model_key = "mlp_model_path" if clf_type == "mlp" else "rf_model_path"
-        self._gesture_classifier = GestureClassifier(
-            model_path=str(clf_cfg.get(model_key, "models/hand_gesture/gesture_rf.pkl")),
-            label_encoder_path=str(
-                clf_cfg.get("label_encoder_path", "models/hand_gesture/label_encoder.pkl")
-            ),
-            scaler_path=str(clf_cfg.get("scaler_path", "models/hand_gesture/feature_scaler.pkl"))
-            if clf_type == "mlp"
-            else None,
-            confidence_threshold=float(pred_cfg.get("confidence_threshold", 0.70)),
-            unknown_label=str(self.gesture_cfg.get("gestures", {}).get("unknown_label", "UNKNOWN")),
-            smoothing_window=int(smooth_cfg.get("window_size", 5)),
-        )
+            self._hand_landmarker = HandLandmarkerWrapper(
+                model_path=str(mp_cfg.get("model_path", "models/hand_gesture/hand_landmarker.task")),
+                num_hands=int(mp_cfg.get("num_hands", 2)),
+                min_detection_confidence=float(mp_cfg.get("min_hand_detection_confidence", 0.35)),
+                min_presence_confidence=float(mp_cfg.get("min_hand_presence_confidence", 0.35)),
+                min_tracking_confidence=float(mp_cfg.get("min_tracking_confidence", 0.35)),
+            )
+            self._gesture_extractor = GestureFeatureExtractor()
+            model_key = "mlp_model_path" if clf_type == "mlp" else "rf_model_path"
+            self._gesture_classifier = GestureClassifier(
+                model_path=str(clf_cfg.get(model_key, "models/hand_gesture/gesture_rf.pkl")),
+                label_encoder_path=str(
+                    clf_cfg.get("label_encoder_path", "models/hand_gesture/label_encoder.pkl")
+                ),
+                scaler_path=str(clf_cfg.get("scaler_path", "models/hand_gesture/feature_scaler.pkl"))
+                if clf_type == "mlp"
+                else None,
+                confidence_threshold=conf_th,
+                unknown_label=unknown_label,
+                smoothing_window=int(smooth_cfg.get("window_size", 3)),
+            )
         em_cfg = self.gesture_cfg.get("emergency", {})
         self._hand_grace_seconds = float(em_cfg.get("max_gap_seconds", 0.5))
         if bool(em_cfg.get("enabled", True)):
@@ -487,8 +506,6 @@ class VisionPipeline:
         from src.hand_gesture.roi import detect_hands_with_rois
 
         assert self._hand_landmarker is not None
-        assert self._gesture_extractor is not None
-        assert self._gesture_classifier is not None
 
         src_frame = raw_frame if raw_frame is not None else frame
         hands = detect_hands_with_rois(
@@ -524,18 +541,27 @@ class VisionPipeline:
             self._hand_last_seen[idx] = timestamp
             _draw_hand_landmarks(frame, hand.landmarks)
 
-            # Đưa (x, y) về tỷ lệ pixel vuông 1:1 để tránh méo hình trên cam 16:9 / điện thoại dọc 9:16
-            iso_lm = np.asarray(hand.landmarks, dtype=np.float32).copy()
-            iso_lm[:, 0] *= raw_w / iso_scale
-            iso_lm[:, 1] *= raw_h / iso_scale
-            feats = self._gesture_extractor.extract(iso_lm)
-            raw_pred = self._gesture_classifier.predict(feats, apply_smoothing=False)
+            if getattr(hand, "gesture_label", None) is not None:
+                raw_label = str(hand.gesture_label)
+                raw_conf = float(hand.gesture_score)
+            else:
+                assert self._gesture_extractor is not None
+                assert self._gesture_classifier is not None
+                # Đưa (x, y) về tỷ lệ pixel vuông 1:1 để tránh méo hình trên cam 16:9 / điện thoại dọc 9:16
+                iso_lm = np.asarray(hand.landmarks, dtype=np.float32).copy()
+                iso_lm[:, 0] *= raw_w / iso_scale
+                iso_lm[:, 1] *= raw_h / iso_scale
+                feats = self._gesture_extractor.extract(iso_lm)
+                raw_pred = self._gesture_classifier.predict(feats, apply_smoothing=False)
+                raw_label = raw_pred.label
+                raw_conf = float(raw_pred.confidence)
+
             smoother = self._hand_smoothers.setdefault(key, TemporalSmoother(self._smoothing_window))
-            label = smoother.update(raw_pred.label)
+            label = smoother.update(raw_label)
             conf_buf = self._hand_conf_hist.setdefault(key, deque(maxlen=self._smoothing_window))
-            if raw_pred.label == label:
-                conf_buf.append(float(raw_pred.confidence))
-            confidence = float(sum(conf_buf) / len(conf_buf)) if conf_buf else float(raw_pred.confidence)
+            if raw_label == label:
+                conf_buf.append(raw_conf)
+            confidence = float(sum(conf_buf) / len(conf_buf)) if conf_buf else raw_conf
             hand_preds.append((key, idx, label, confidence, hand))
 
             em_labels = self._emergency_monitor.emergency_labels if self._emergency_monitor else set()

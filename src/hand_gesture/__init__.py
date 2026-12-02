@@ -7,7 +7,12 @@ from src.hand_gesture.gesture_classifier import (
     GesturePrediction,
     TemporalSmoother,
 )
-from src.hand_gesture.hand_landmarker import HandDetection, HandLandmarkerWrapper
+from src.hand_gesture.hand_landmarker import (
+    GestureRecognizerWrapper,
+    HandDetection,
+    HandLandmarkerWrapper,
+    map_google_gesture,
+)
 from src.hand_gesture.normalizer import LandmarkNormalizer
 
 __all__ = [
@@ -17,6 +22,8 @@ __all__ = [
     "GestureClassifier",
     "GesturePrediction",
     "TemporalSmoother",
+    "GestureRecognizerWrapper",
     "HandDetection",
     "HandLandmarkerWrapper",
+    "map_google_gesture",
 ]

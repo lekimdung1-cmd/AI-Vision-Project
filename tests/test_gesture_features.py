@@ -94,3 +94,13 @@ def test_emergency_gesture_monitor_tolerates_brief_blink() -> None:
     assert trig is True and held >= 1.5
     # Đổi hẳn sang FIST vẫn reset ngay
     assert mon.update(0, "FIST", 0.90, 1.7) == (False, 0.0)
+
+
+def test_map_google_gesture_labels() -> None:
+    from src.hand_gesture.hand_landmarker import map_google_gesture
+
+    assert map_google_gesture("Open_Palm", 0.85, min_score=0.5) == "OPEN_PALM"
+    assert map_google_gesture("Closed_Fist", 0.90, min_score=0.5) == "FIST"
+    assert map_google_gesture("Thumb_Up", 0.75, min_score=0.5) == "THUMBS_UP"
+    assert map_google_gesture("Open_Palm", 0.30, min_score=0.5) == "UNKNOWN"
+    assert map_google_gesture("None", 0.99, min_score=0.5) == "UNKNOWN"

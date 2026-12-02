@@ -15,7 +15,7 @@ from src.common.config import load_config
 from src.fall_detection.pose_estimator import PoseEstimator
 from src.hand_gesture.feature_extractor import GestureFeatureExtractor
 from src.hand_gesture.gesture_classifier import GestureClassifier
-from src.hand_gesture.hand_landmarker import HandLandmarkerWrapper
+from src.hand_gesture.hand_landmarker import GestureRecognizerWrapper, HandLandmarkerWrapper
 from src.hand_gesture.roi import detect_hands_with_rois
 
 
@@ -35,20 +35,33 @@ def main() -> int:
         fall_cfg["pose"]["model"], float(fall_cfg["pose"]["confidence"]),
         float(fall_cfg["pose"]["iou"]), fall_cfg["tracking"]["tracker"], "auto",
     )
-    lm = HandLandmarkerWrapper(
-        model_path=str(mp_cfg.get("model_path", "models/hand_gesture/hand_landmarker.task")),
-        num_hands=int(mp_cfg.get("num_hands", 2)),
-        min_detection_confidence=float(mp_cfg.get("min_hand_detection_confidence", 0.5)),
-        min_presence_confidence=float(mp_cfg.get("min_hand_presence_confidence", 0.5)),
-    )
-    is_mlp = str(clf_cfg.get("type", "mlp")) == "mlp"
-    clf = GestureClassifier(
-        model_path=str(clf_cfg.get("mlp_model_path" if is_mlp else "rf_model_path")),
-        label_encoder_path=str(clf_cfg.get("label_encoder_path")),
-        scaler_path=str(clf_cfg.get("scaler_path")) if is_mlp else None,
-        confidence_threshold=float(g_cfg.get("prediction", {}).get("confidence_threshold", 0.70)),
-    )
-    ext = GestureFeatureExtractor()
+    clf_type = str(clf_cfg.get("type", "mediapipe"))
+    conf_th = float(g_cfg.get("prediction", {}).get("confidence_threshold", 0.55))
+    if clf_type == "mediapipe":
+        lm = GestureRecognizerWrapper(
+            model_path=str(mp_cfg.get("recognizer_model_path", "models/hand_gesture/gesture_recognizer.task")),
+            num_hands=int(mp_cfg.get("num_hands", 2)),
+            min_detection_confidence=float(mp_cfg.get("min_hand_detection_confidence", 0.35)),
+            min_presence_confidence=float(mp_cfg.get("min_hand_presence_confidence", 0.35)),
+            min_gesture_score=conf_th,
+        )
+        clf = None
+        ext = None
+    else:
+        lm = HandLandmarkerWrapper(
+            model_path=str(mp_cfg.get("model_path", "models/hand_gesture/hand_landmarker.task")),
+            num_hands=int(mp_cfg.get("num_hands", 2)),
+            min_detection_confidence=float(mp_cfg.get("min_hand_detection_confidence", 0.35)),
+            min_presence_confidence=float(mp_cfg.get("min_hand_presence_confidence", 0.35)),
+        )
+        is_mlp = clf_type == "mlp"
+        clf = GestureClassifier(
+            model_path=str(clf_cfg.get("mlp_model_path" if is_mlp else "rf_model_path")),
+            label_encoder_path=str(clf_cfg.get("label_encoder_path")),
+            scaler_path=str(clf_cfg.get("scaler_path")) if is_mlp else None,
+            confidence_threshold=conf_th,
+        )
+        ext = GestureFeatureExtractor()
     roi_cfg = dict(g_cfg.get("roi", {}), enabled=True, fallback_full_frame=False)
 
     frame_cfg = sys_cfg.get("frame", {})
@@ -57,6 +70,8 @@ def main() -> int:
     seg: dict[int, list[int]] = {}
 
     def correct(dets: list) -> bool:
+        if clf is None or ext is None:
+            return any(getattr(d, "gesture_label", None) == args.label for d in dets)
         return any(
             clf.predict(ext.extract(d.landmarks), apply_smoothing=False).label == args.label for d in dets
         )
