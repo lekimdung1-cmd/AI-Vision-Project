@@ -24,8 +24,18 @@ def _is_live_source(source: str) -> bool:
 def main() -> None:
     import cv2
     import streamlit as st
-    from src.alerts.telegram_notifier import TelegramNotifier
+    from src.alerts.telegram_notifier import TelegramNotifier, _load_dotenv_if_needed
     from src.app.pipeline import VisionPipeline
+    from src.common.config import load_config
+
+    _load_dotenv_if_needed()
+    sys_cfg = load_config("configs/system_config.yaml")
+    cam_cfg = sys_cfg.get("camera", {})
+    default_source = (
+        os.environ.get("RTSP_URL", "").strip()
+        or str(cam_cfg.get("rtsp_url", "")).strip()
+        or str(cam_cfg.get("default_index", 0))
+    )
 
     st.set_page_config(page_title="AI Vision System", layout="wide")
     st.title("AI Vision System – Fall Detection & Hand Gesture")
@@ -68,7 +78,8 @@ def main() -> None:
     else:
         input_source = (
             st.text_input(
-                "Nhập số webcam (0), RTSP URL (rtsp://...) hoặc đường dẫn file video", value="0"
+                "Nhập RTSP URL (rtsp://user:pass@IP:554/...), số webcam (0) hoặc đường dẫn file video",
+                value=default_source,
             )
             .strip()
             .strip('"')

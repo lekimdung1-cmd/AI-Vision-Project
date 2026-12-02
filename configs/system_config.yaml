@@ -25,6 +25,12 @@ device:
 # ── Camera / Video Input ──────────────────────────────────────
 camera:
   default_index: 0
+  rtsp_url: ""              # Điền link rtsp://user:pass@IP:554/... (hoặc đặt biến môi trường RTSP_URL trong .env)
+  rtsp_transport: "tcp"     # tcp (ổn định, không vỡ hình) | udp
+  rtsp_timeout_ms: 5000     # Timeout kết nối/đọc RTSP (ms)
+  drop_stale_frames: true   # Luôn lấy frame mới nhất từ RTSP để không bị trễ hình
+  max_reconnects: 0         # 0 = tự kết nối lại vô hạn khi chạy 24/7
+  reconnect_delay: 3.0      # Giây chờ trước mỗi lần thử nối lại RTSP
   fps: 30
   width: 3840               # Webcam USB: xin 4K (driver tự hạ nếu không hỗ trợ); RTSP lấy theo cấu hình camera
   height: 2160

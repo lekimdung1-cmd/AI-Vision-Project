@@ -289,6 +289,11 @@ class VisionPipeline:
             target_height=frame_cfg.get("resize_height"),
             capture_width=cam_cfg.get("width"),
             capture_height=cam_cfg.get("height"),
+            max_reconnects=int(cam_cfg.get("max_reconnects", 0)),
+            reconnect_delay=float(cam_cfg.get("reconnect_delay", 3.0)),
+            rtsp_transport=str(cam_cfg.get("rtsp_transport", "tcp")),
+            rtsp_timeout_ms=int(cam_cfg.get("rtsp_timeout_ms", 5000)),
+            drop_stale_frames=bool(cam_cfg.get("drop_stale_frames", True)),
         )
         video.open()
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -11,6 +12,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from src.alerts.telegram_notifier import _load_dotenv_if_needed
 from src.app.pipeline import VisionPipeline
 
 
@@ -18,8 +20,8 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="AI Vision System - Fall Detection & Hand Gesture")
     parser.add_argument(
         "--input",
-        required=True,
-        help="Đường dẫn file video, chỉ số webcam (vd: 0), hoặc RTSP URL.",
+        default=None,
+        help="Đường dẫn file video, chỉ số webcam (vd: 0), hoặc RTSP URL (mặc định đọc RTSP_URL/.env hoặc system_config.yaml).",
     )
     parser.add_argument(
         "--mode",
@@ -36,6 +38,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def main() -> int:
+    _load_dotenv_if_needed()
     args = parse_args()
     pipeline = VisionPipeline(
         mode=args.mode,
@@ -43,8 +46,15 @@ def main() -> int:
         fall_config_path=args.fall_config,
         gesture_config_path=args.gesture_config,
     )
+    cam_cfg = pipeline.sys_cfg.get("camera", {})
+    source = (
+        args.input
+        or os.environ.get("RTSP_URL", "").strip()
+        or str(cam_cfg.get("rtsp_url", "")).strip()
+        or str(cam_cfg.get("default_index", 0))
+    )
     summary = pipeline.run(
-        source=args.input,
+        source=source,
         display=not args.no_display,
         save_video_path=args.save_video,
     )
