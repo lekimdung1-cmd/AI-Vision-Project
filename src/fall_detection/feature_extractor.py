@@ -160,14 +160,14 @@ class FallFeatureExtractor:
 def has_recent_fall_motion(
     recent_features: Iterable[FallFeatures | tuple[float, FallFeatures]],
     min_hip_drop: float = 0.12,
-    min_hip_drop_rate: float = 0.40,
-    min_angle_rise: float = 30.0,
-    min_angle_rise_rate: float = 85.0,
+    min_hip_drop_rate: float = 0.22,
+    min_angle_rise: float = 28.0,
+    min_angle_rise_rate: float = 45.0,
     min_bbox_drop: float = 0.12,
-    min_bbox_drop_rate: float = 0.40,
-    min_dt: float = 0.20,
-    max_dt: float = 0.65,
-    window_seconds: float = 2.0,
+    min_bbox_drop_rate: float = 0.22,
+    min_dt: float = 0.15,
+    max_dt: float = 1.20,
+    window_seconds: float = 4.0,
 ) -> bool:
     """Phân biệt cú té ngã đột ngột với nằm yên hoặc nằm xuống ngủ từ từ.
 

@@ -217,3 +217,11 @@ def test_has_recent_fall_motion_rejects_lying_jitter() -> None:
         + [(0.70 + i * 0.05, _f(85.0, 0.20, 0.22)) for i in range(6)]
     )
     assert has_recent_fall_motion(fast_fall) is True
+
+    # Té trên đệm ở tốc độ cam laptop thấp (~7 FPS, nằm yên ~2s sau ngã) -> vẫn phải nhớ chuyển động ngã
+    low_fps_fall = (
+        [(0.0, _f(10.0, 0.55, 0.65)), (0.15, _f(12.0, 0.54, 0.64)), (0.30, _f(15.0, 0.52, 0.62))]
+        + [(0.50, _f(38.0, 0.42, 0.48)), (0.70, _f(65.0, 0.30, 0.34)), (0.90, _f(82.0, 0.22, 0.24))]
+        + [(1.10 + i * 0.15, _f(82.0, 0.22, 0.24)) for i in range(12)]
+    )
+    assert has_recent_fall_motion(low_fps_fall) is True

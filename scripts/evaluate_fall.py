@@ -74,7 +74,7 @@ def evaluate_video(
         h, w = pkt.frame.shape[:2]
         for person in pose.track(pkt.frame):
             prev_f, prev_kp, prev_y, prev_t, recent = history.get(
-                person.track_id, (None, None, None, pkt.timestamp_sec, deque(maxlen=60))
+                person.track_id, (None, None, None, pkt.timestamp_sec, deque(maxlen=90))
             )
             dt = max(pkt.timestamp_sec - prev_t, 1.0 / max(vs.fps, 1.0))
             feats, hip_y = extractor.extract(
