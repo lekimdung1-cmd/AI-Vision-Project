@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Sequence
+from typing import Iterable, Sequence
 import numpy as np
 
 
@@ -155,3 +155,21 @@ class FallFeatureExtractor:
             ),
             hip_y_norm,
         )
+
+
+def has_recent_fall_motion(
+    recent_features: Iterable[FallFeatures],
+    min_vertical_velocity: float = 0.25,
+    min_angular_velocity: float = 55.0,
+    min_motion_magnitude: float = 0.035,
+) -> bool:
+    """Kiểm tra có chuyển động rơi/đổ người thực sự gần đây (loại trừ nằm yên hoặc nằm xuống chậm)."""
+    return any(
+        f.valid
+        and (
+            f.vertical_velocity >= min_vertical_velocity
+            or f.angular_velocity >= min_angular_velocity
+            or f.motion_magnitude >= min_motion_magnitude
+        )
+        for f in recent_features
+    )

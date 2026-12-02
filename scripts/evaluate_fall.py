@@ -16,7 +16,11 @@ if str(PROJECT_ROOT) not in sys.path:
 from src.camera.video_source import VideoSource
 from src.common.config import load_config, resolve_path
 from src.fall_detection.fall_classifier import EnsembleFallClassifier, FallClassifier, STGCNFallClassifier
-from src.fall_detection.feature_extractor import FallFeatureExtractor, FallFeatures
+from src.fall_detection.feature_extractor import (
+    FallFeatureExtractor,
+    FallFeatures,
+    has_recent_fall_motion,
+)
 from src.fall_detection.geometric_scorer import GeometricScorer
 from src.fall_detection.pose_estimator import PoseEstimator
 from src.fall_detection.state_machine import FallState, FallStateMachine
@@ -70,7 +74,7 @@ def evaluate_video(
         h, w = pkt.frame.shape[:2]
         for person in pose.track(pkt.frame):
             prev_f, prev_kp, prev_y, prev_t, recent = history.get(
-                person.track_id, (None, None, None, pkt.timestamp_sec, deque(maxlen=15))
+                person.track_id, (None, None, None, pkt.timestamp_sec, deque(maxlen=30))
             )
             dt = max(pkt.timestamp_sec - prev_t, 1.0 / max(vs.fps, 1.0))
             feats, hip_y = extractor.extract(
@@ -85,15 +89,7 @@ def evaluate_video(
             recent.append(feats)
             history[person.track_id] = (feats, person.keypoints, hip_y, pkt.timestamp_sec, recent)
 
-            has_fall_motion = any(
-                f.valid
-                and (
-                    f.vertical_velocity >= 0.15
-                    or f.angular_velocity >= 25.0
-                    or f.motion_magnitude >= 0.012
-                )
-                for f in recent
-            )
+            has_fall_motion = has_recent_fall_motion(recent)
 
             geo_score = scorer.score(feats)
             ml_prob = None

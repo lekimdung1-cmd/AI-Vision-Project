@@ -14,7 +14,11 @@ from src.alerts.telegram_notifier import TelegramNotifier
 from src.camera.video_source import VideoSource
 from src.common.config import load_config, resolve_path
 from src.common.logger import get_logger
-from src.fall_detection.feature_extractor import FallFeatureExtractor, FallFeatures
+from src.fall_detection.feature_extractor import (
+    FallFeatureExtractor,
+    FallFeatures,
+    has_recent_fall_motion,
+)
 from src.fall_detection.geometric_scorer import GeometricScorer
 from src.fall_detection.state_machine import FallState, FallStateMachine
 
@@ -72,7 +76,7 @@ class _TrackHistory:
     prev_keypoints: np.ndarray | None = None
     prev_hip_y_norm: float | None = None
     prev_timestamp: float = 0.0
-    recent_features: deque[FallFeatures] = field(default_factory=lambda: deque(maxlen=15))
+    recent_features: deque[FallFeatures] = field(default_factory=lambda: deque(maxlen=30))
 
 
 class VisionPipeline:
@@ -401,15 +405,7 @@ class VisionPipeline:
             hist.prev_timestamp = timestamp
             hist.recent_features.append(feats)
 
-            has_fall_motion = any(
-                f.valid
-                and (
-                    f.vertical_velocity >= 0.15
-                    or f.angular_velocity >= 25.0
-                    or f.motion_magnitude >= 0.012
-                )
-                for f in hist.recent_features
-            )
+            has_fall_motion = has_recent_fall_motion(hist.recent_features)
 
             geo_score = self._geo_scorer.score(feats)
             ml_prob = None
