@@ -159,17 +159,30 @@ class FallFeatureExtractor:
 
 def has_recent_fall_motion(
     recent_features: Iterable[FallFeatures],
-    min_vertical_velocity: float = 0.25,
-    min_angular_velocity: float = 55.0,
-    min_motion_magnitude: float = 0.035,
+    min_hip_drop: float = 0.10,
+    min_angle_rise: float = 25.0,
+    min_bbox_drop: float = 0.10,
 ) -> bool:
-    """Kiểm tra có chuyển động rơi/đổ người thực sự gần đây (loại trừ nằm yên hoặc nằm xuống chậm)."""
-    return any(
-        f.valid
-        and (
-            f.vertical_velocity >= min_vertical_velocity
-            or f.angular_velocity >= min_angular_velocity
-            or f.motion_magnitude >= min_motion_magnitude
-        )
-        for f in recent_features
+    """Kiểm tra có sự chuyển đổi tư thế thực sự (đứng/ngồi → ngã) qua trung vị đầu–cuối cửa sổ.
+
+    Dùng trung vị giữa nhóm frame đầu và nhóm frame cuối thay vì vận tốc từng frame
+    để tránh nhiễu rung keypoint YOLO kích hoạt nhầm khi người nằm yên từ đầu đến cuối.
+    """
+    valid = [f for f in recent_features if f.valid]
+    if len(valid) < 6:
+        return False
+
+    k = max(3, len(valid) // 3)
+    early = valid[:k]
+    late = valid[-k:]
+
+    hip_drop = float(np.median([f.hip_height_norm for f in early])) - float(
+        np.median([f.hip_height_norm for f in late])
     )
+    angle_rise = float(np.median([f.torso_angle for f in late])) - float(
+        np.median([f.torso_angle for f in early])
+    )
+    bbox_drop = float(np.median([f.bbox_height_norm for f in early])) - float(
+        np.median([f.bbox_height_norm for f in late])
+    )
+    return hip_drop >= min_hip_drop or angle_rise >= min_angle_rise or bbox_drop >= min_bbox_drop

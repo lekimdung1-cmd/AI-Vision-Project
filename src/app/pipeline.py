@@ -76,7 +76,7 @@ class _TrackHistory:
     prev_keypoints: np.ndarray | None = None
     prev_hip_y_norm: float | None = None
     prev_timestamp: float = 0.0
-    recent_features: deque[FallFeatures] = field(default_factory=lambda: deque(maxlen=30))
+    recent_features: deque[FallFeatures] = field(default_factory=lambda: deque(maxlen=45))
 
 
 class VisionPipeline:
