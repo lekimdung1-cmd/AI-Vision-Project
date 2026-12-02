@@ -76,7 +76,7 @@ class _TrackHistory:
     prev_keypoints: np.ndarray | None = None
     prev_hip_y_norm: float | None = None
     prev_timestamp: float = 0.0
-    recent_features: deque[FallFeatures] = field(default_factory=lambda: deque(maxlen=45))
+    recent_features: deque[tuple[float, FallFeatures]] = field(default_factory=lambda: deque(maxlen=60))
 
 
 class VisionPipeline:
@@ -403,7 +403,7 @@ class VisionPipeline:
             hist.prev_keypoints = person.keypoints
             hist.prev_hip_y_norm = hip_y
             hist.prev_timestamp = timestamp
-            hist.recent_features.append(feats)
+            hist.recent_features.append((timestamp, feats))
 
             has_fall_motion = has_recent_fall_motion(hist.recent_features)
 

@@ -158,31 +158,67 @@ class FallFeatureExtractor:
 
 
 def has_recent_fall_motion(
-    recent_features: Iterable[FallFeatures],
-    min_hip_drop: float = 0.10,
-    min_angle_rise: float = 25.0,
-    min_bbox_drop: float = 0.10,
+    recent_features: Iterable[FallFeatures | tuple[float, FallFeatures]],
+    min_hip_drop: float = 0.12,
+    min_hip_drop_rate: float = 0.40,
+    min_angle_rise: float = 30.0,
+    min_angle_rise_rate: float = 85.0,
+    min_bbox_drop: float = 0.12,
+    min_bbox_drop_rate: float = 0.40,
+    min_dt: float = 0.20,
+    max_dt: float = 0.65,
+    window_seconds: float = 2.0,
 ) -> bool:
-    """Kiểm tra có sự chuyển đổi tư thế thực sự (đứng/ngồi → ngã) qua trung vị đầu–cuối cửa sổ.
+    """Phân biệt cú té ngã đột ngột với nằm yên hoặc nằm xuống ngủ từ từ.
 
-    Dùng trung vị giữa nhóm frame đầu và nhóm frame cuối thay vì vận tốc từng frame
-    để tránh nhiễu rung keypoint YOLO kích hoạt nhầm khi người nằm yên từ đầu đến cuối.
+    Dùng trung vị trượt 3 frame để triệt nhiễu rung keypoint, sau đó kiểm tra xem
+    trong `window_seconds` gần nhất có pha đổ người vừa đủ biên độ vừa đủ nhanh
+    (trong khoảng `min_dt..max_dt` giây) hay không. Nằm xuống ngủ bình thường
+    (từ từ trong ~1.5–2.5s) có tốc độ nhỏ hơn ngưỡng nên không kích hoạt.
     """
-    valid = [f for f in recent_features if f.valid]
-    if len(valid) < 6:
+    timed: list[tuple[float, FallFeatures]] = []
+    for idx, item in enumerate(recent_features):
+        if isinstance(item, tuple):
+            ts, feat = float(item[0]), item[1]
+        else:
+            ts, feat = idx / 30.0, item
+        if feat.valid:
+            timed.append((ts, feat))
+
+    if len(timed) < 5:
         return False
 
-    k = max(3, len(valid) // 3)
-    early = valid[:k]
-    late = valid[-k:]
+    latest_t = timed[-1][0]
+    timed = [(t, f) for t, f in timed if (latest_t - t) <= window_seconds]
+    if len(timed) < 5:
+        return False
 
-    hip_drop = float(np.median([f.hip_height_norm for f in early])) - float(
-        np.median([f.hip_height_norm for f in late])
-    )
-    angle_rise = float(np.median([f.torso_angle for f in late])) - float(
-        np.median([f.torso_angle for f in early])
-    )
-    bbox_drop = float(np.median([f.bbox_height_norm for f in early])) - float(
-        np.median([f.bbox_height_norm for f in late])
-    )
-    return hip_drop >= min_hip_drop or angle_rise >= min_angle_rise or bbox_drop >= min_bbox_drop
+    ts_arr = [t for t, _ in timed]
+    hips_raw = [f.hip_height_norm for _, f in timed]
+    angs_raw = [f.torso_angle for _, f in timed]
+    bbox_raw = [f.bbox_height_norm for _, f in timed]
+
+    # Trung vị trượt 3 frame loại bỏ hoàn toàn nhiễu spike 1 frame của YOLO
+    n = len(timed)
+    hips = [float(np.median(hips_raw[max(0, i - 1) : min(n, i + 2)])) for i in range(n)]
+    angs = [float(np.median(angs_raw[max(0, i - 1) : min(n, i + 2)])) for i in range(n)]
+    bbox = [float(np.median(bbox_raw[max(0, i - 1) : min(n, i + 2)])) for i in range(n)]
+
+    for i in range(n):
+        ti = ts_arr[i]
+        for j in range(i + 1, n):
+            dt = ts_arr[j] - ti
+            if dt < min_dt:
+                continue
+            if dt > max_dt:
+                break
+            hip_drop = hips[i] - hips[j]
+            angle_rise = angs[j] - angs[i]
+            bbox_drop = bbox[i] - bbox[j]
+            if (
+                (hip_drop >= min_hip_drop and (hip_drop / dt) >= min_hip_drop_rate)
+                or (angle_rise >= min_angle_rise and (angle_rise / dt) >= min_angle_rise_rate)
+                or (bbox_drop >= min_bbox_drop and (bbox_drop / dt) >= min_bbox_drop_rate)
+            ):
+                return True
+    return False

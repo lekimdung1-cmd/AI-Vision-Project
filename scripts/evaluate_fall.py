@@ -66,7 +66,7 @@ def evaluate_video(
     sm = FallStateMachine(fall_cfg)
     _reset_classifier_buffers(classifier)
     pose.reset_tracker()
-    history: dict[int, tuple[FallFeatures | None, object, float | None, float, deque[FallFeatures]]] = {}
+    history: dict[int, tuple[FallFeatures | None, object, float | None, float, deque[tuple[float, FallFeatures]]]] = {}
 
     vs = VideoSource(str(video_path))
     vs.open()
@@ -74,7 +74,7 @@ def evaluate_video(
         h, w = pkt.frame.shape[:2]
         for person in pose.track(pkt.frame):
             prev_f, prev_kp, prev_y, prev_t, recent = history.get(
-                person.track_id, (None, None, None, pkt.timestamp_sec, deque(maxlen=45))
+                person.track_id, (None, None, None, pkt.timestamp_sec, deque(maxlen=60))
             )
             dt = max(pkt.timestamp_sec - prev_t, 1.0 / max(vs.fps, 1.0))
             feats, hip_y = extractor.extract(
@@ -86,7 +86,7 @@ def evaluate_video(
                 prev_hip_y_norm=prev_y,
                 dt=dt,
             )
-            recent.append(feats)
+            recent.append((pkt.timestamp_sec, feats))
             history[person.track_id] = (feats, person.keypoints, hip_y, pkt.timestamp_sec, recent)
 
             has_fall_motion = has_recent_fall_motion(recent)

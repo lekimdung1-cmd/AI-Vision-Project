@@ -199,10 +199,21 @@ def test_has_recent_fall_motion_rejects_lying_jitter() -> None:
         )
 
     # Nằm yên từ đầu đến cuối dù keypoint rung mạnh 1 frame -> KHÔNG tính là chuyển động ngã
-    lying = [_f(82.0, 0.22, 0.20) for _ in range(15)]
-    lying[7] = _f(60.0, 0.35, 0.25, ang_vel=120.0)
+    lying = [(i * 0.05, _f(82.0, 0.22, 0.20)) for i in range(15)]
+    lying[7] = (7 * 0.05, _f(40.0, 0.45, 0.35, ang_vel=120.0))
     assert has_recent_fall_motion(lying) is False
 
-    # Chuyển từ đứng sang nằm (đổ người thực sự) -> tính là có chuyển động ngã
-    standing = [_f(10.0, 0.55, 0.65) for _ in range(10)]
-    assert has_recent_fall_motion(standing + lying[:10]) is True
+    # Nằm xuống ngủ từ từ trong 2.0 giây (tốc độ chậm, có kiểm soát) -> KHÔNG tính là té ngã
+    gentle_sleep = [
+        (i * 0.1, _f(10.0 + 3.5 * i, 0.55 - 0.015 * i, 0.65 - 0.018 * i))
+        for i in range(21)
+    ]
+    assert has_recent_fall_motion(gentle_sleep) is False
+
+    # Té ngã đột ngột trong ~0.4 giây (từ đứng sang nằm nhanh) -> tính là có chuyển động ngã
+    fast_fall = (
+        [(i * 0.05, _f(10.0, 0.55, 0.65)) for i in range(6)]
+        + [(0.30 + i * 0.05, _f(10.0 + 12.0 * i, 0.55 - 0.05 * i, 0.65 - 0.06 * i)) for i in range(1, 8)]
+        + [(0.70 + i * 0.05, _f(85.0, 0.20, 0.22)) for i in range(6)]
+    )
+    assert has_recent_fall_motion(fast_fall) is True
