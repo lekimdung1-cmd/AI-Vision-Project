@@ -185,19 +185,24 @@ def test_track_id_stabilizer_preserves_id_across_fall_gap() -> None:
 def test_has_recent_fall_motion_rejects_lying_jitter() -> None:
     from src.fall_detection.feature_extractor import FallFeatures, has_recent_fall_motion
 
-    # Nằm yên từ đầu đến cuối dù keypoint rung mạnh 1-2 frame -> KHÔNG tính là chuyển động ngã
-    lying = [
-        FallFeatures(valid=True, torso_angle=82.0, hip_height_norm=0.22, bbox_height_norm=0.20)
-        for _ in range(15)
-    ]
-    lying[7] = FallFeatures(
-        valid=True, torso_angle=60.0, hip_height_norm=0.35, bbox_height_norm=0.25, angular_velocity=120.0
-    )
+    def _f(angle: float, hip: float, bbox_h: float, ang_vel: float = 0.0) -> FallFeatures:
+        return FallFeatures(
+            valid=True,
+            torso_angle=angle,
+            aspect_ratio=1.0,
+            hip_height_norm=hip,
+            vertical_velocity=0.0,
+            angular_velocity=ang_vel,
+            motion_magnitude=0.0,
+            mean_confidence=0.9,
+            bbox_height_norm=bbox_h,
+        )
+
+    # Nằm yên từ đầu đến cuối dù keypoint rung mạnh 1 frame -> KHÔNG tính là chuyển động ngã
+    lying = [_f(82.0, 0.22, 0.20) for _ in range(15)]
+    lying[7] = _f(60.0, 0.35, 0.25, ang_vel=120.0)
     assert has_recent_fall_motion(lying) is False
 
     # Chuyển từ đứng sang nằm (đổ người thực sự) -> tính là có chuyển động ngã
-    standing = [
-        FallFeatures(valid=True, torso_angle=10.0, hip_height_norm=0.55, bbox_height_norm=0.65)
-        for _ in range(10)
-    ]
+    standing = [_f(10.0, 0.55, 0.65) for _ in range(10)]
     assert has_recent_fall_motion(standing + lying[:10]) is True
