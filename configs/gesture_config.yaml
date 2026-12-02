@@ -111,7 +111,12 @@ training:
 # ── Emergency Gesture Call ───────────────────────────────────
 emergency:
   enabled: true
-  labels: ["OPEN_PALM"]      # Cử chỉ kích hoạt gọi khẩn cấp
+  mode: "wave"               # wave (vẫy tay chào qua lại / lên xuống >= 3 lần) | hold (giữ OPEN_PALM 1.5s)
+  wave_window_seconds: 3.0   # Cửa sổ thời gian đếm nhịp vẫy (giây)
+  wave_min_swings: 3         # Số lần đổi chiều vẫy tối thiểu (>= 3 lần)
+  wave_min_swing_ratio: 0.20 # Mỗi nhịp vẫy tối thiểu 20% chiều dài thân
+  wave_min_amplitude: 0.35   # Tổng biên độ vẫy tối thiểu 35% chiều dài thân
+  labels: ["OPEN_PALM"]      # Dùng khi mode = "hold"
   hold_seconds: 1.5          # Phải giữ liên tục >= 1.5s để tránh vẫy tay nhầm
   min_confidence: 0.45
   max_gap_seconds: 0.5       # Chịu được chớp mất detect ngắn <= 0.5s mà không reset đồng hồ giữ tay

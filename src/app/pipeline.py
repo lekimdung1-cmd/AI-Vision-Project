@@ -128,6 +128,8 @@ class VisionPipeline:
         self._gesture_extractor = None
         self._gesture_classifier = None
         self._emergency_monitor = None
+        self._wave_detector = None
+        self._emergency_mode = "wave"
         self._roi_cfg: dict[str, Any] | None = None
         self._smoothing_window = 5
         self._hand_smoothers: dict[int, Any] = {}
@@ -189,13 +191,35 @@ class VisionPipeline:
     def _init_gesture_module(self) -> None:
         from src.hand_gesture.gesture_classifier import EmergencyGestureMonitor
         from src.hand_gesture.hand_landmarker import GestureRecognizerWrapper, HandLandmarkerWrapper
+        from src.hand_gesture.wave_detector import WaveHelpDetector
 
         mp_cfg = self.gesture_cfg.get("mediapipe", {})
         clf_cfg = self.gesture_cfg.get("classifier", {})
         pred_cfg = self.gesture_cfg.get("prediction", {})
         smooth_cfg = self.gesture_cfg.get("smoothing", {})
+        em_cfg = self.gesture_cfg.get("emergency", {})
         unknown_label = str(self.gesture_cfg.get("gestures", {}).get("unknown_label", "UNKNOWN"))
-        conf_th = float(pred_cfg.get("confidence_threshold", 0.55))
+        conf_th = float(pred_cfg.get("confidence_threshold", 0.45))
+
+        self._emergency_mode = str(em_cfg.get("mode", "wave")).lower()
+        self._hand_grace_seconds = float(em_cfg.get("max_gap_seconds", 0.5))
+        self._smoothing_window = int(smooth_cfg.get("window_size", 3))
+
+        if self._emergency_mode == "wave":
+            kp_min = float(self.fall_cfg.get("keypoints", {}).get("min_confidence", 0.3))
+            self._wave_detector = WaveHelpDetector(
+                window_seconds=float(em_cfg.get("wave_window_seconds", 3.0)),
+                min_swings=int(em_cfg.get("wave_min_swings", 3)),
+                min_swing_ratio=float(em_cfg.get("wave_min_swing_ratio", 0.20)),
+                min_amplitude=float(em_cfg.get("wave_min_amplitude", 0.35)),
+                min_keypoint_confidence=kp_min,
+            )
+            self._ensure_pose_estimator()
+            self.logger.info(
+                "Đã bật chế độ vẫy tay cầu cứu (qua lại / lên xuống >= %d nhịp).",
+                self._wave_detector.min_swings,
+            )
+            return
 
         clf_type = str(clf_cfg.get("type", "mediapipe"))
         if clf_type == "mediapipe":
@@ -325,7 +349,7 @@ class VisionPipeline:
                 if self._fall_extractor is not None:
                     self._process_fall_frame(annotated, pkt.timestamp_sec, (h, w), persons)
 
-                if self._hand_landmarker is not None:
+                if self._hand_landmarker is not None or self._wave_detector is not None:
                     self._process_gesture_frame(annotated, pkt.timestamp_sec, raw, persons)
 
                 now_wall = time.monotonic()
@@ -504,6 +528,46 @@ class VisionPipeline:
         import cv2
         from src.hand_gesture.gesture_classifier import TemporalSmoother
         from src.hand_gesture.roi import detect_hands_with_rois
+
+        if self._wave_detector is not None:
+            for row, person in enumerate(persons or []):
+                if self._fall_extractor is None:
+                    _draw_body_pose(frame, person.keypoints, min_conf=self._wave_detector.min_kp_conf)
+                st = self._wave_detector.update(person.track_id, person.keypoints, person.bbox, timestamp)
+                if st.swings > 0 or st.triggered:
+                    label_txt = (
+                        f"ID:{person.track_id} WAVE HELP! ({st.swings}/{st.required_swings})"
+                        if st.triggered
+                        else f"ID:{person.track_id} WAVE {st.swings}/{st.required_swings} ({st.hand})"
+                    )
+                    color = (0, 0, 255) if st.triggered else (255, 200, 0)
+                    cv2.putText(
+                        frame, label_txt, (10, 30 + row * 30), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2
+                    )
+                if st.triggered and self.alert_manager.can_trigger(
+                    "EMERGENCY_GESTURE", person_id=person.track_id
+                ):
+                    evidence_path = None
+                    if self._save_evidence:
+                        self._evidence_dir.mkdir(parents=True, exist_ok=True)
+                        img_file = self._evidence_dir / f"wave_id{person.track_id}_{int(timestamp * 1000)}.jpg"
+                        cv2.imwrite(str(img_file), frame)
+                        evidence_path = str(img_file)
+                    self.alert_manager.record_event(
+                        event_type="EMERGENCY_GESTURE",
+                        confidence=st.confidence,
+                        person_id=person.track_id,
+                        evidence_path=evidence_path,
+                        metadata={
+                            "label": "WAVE_HELP",
+                            "hand": st.hand,
+                            "axis": st.axis,
+                            "swings": st.swings,
+                            "amplitude": st.amplitude,
+                        },
+                    )
+            self._wave_detector.prune_stale_tracks(timestamp)
+            return
 
         assert self._hand_landmarker is not None
 

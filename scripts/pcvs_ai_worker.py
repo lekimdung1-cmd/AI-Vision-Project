@@ -44,6 +44,7 @@ from src.fall_detection.state_machine import FallState, FallStateMachine
 from src.hand_gesture.gesture_classifier import EmergencyGestureMonitor, TemporalSmoother
 from src.hand_gesture.hand_landmarker import GestureRecognizerWrapper
 from src.hand_gesture.roi import detect_hands_with_rois
+from src.hand_gesture.wave_detector import WaveHelpDetector
 
 log = logging.getLogger("pcvs_ai_new")
 
@@ -192,18 +193,25 @@ class SharedModels:
         self.scorer = GeometricScorer(fall_cfg)
         self.fall_clf = self._load_fall_classifier(fall_cfg, self.min_kp_conf, self.device)
 
-        mp_cfg = gesture_cfg.get("mediapipe", {})
-        pred_cfg = gesture_cfg.get("prediction", {})
-        self.gesture_recognizer = GestureRecognizerWrapper(
-            model_path=str(mp_cfg.get("recognizer_model_path", "models/hand_gesture/gesture_recognizer.task")),
-            num_hands=int(mp_cfg.get("num_hands", 2)),
-            min_detection_confidence=float(mp_cfg.get("min_hand_detection_confidence", 0.35)),
-            min_presence_confidence=float(mp_cfg.get("min_hand_presence_confidence", 0.35)),
-            min_tracking_confidence=float(mp_cfg.get("min_tracking_confidence", 0.35)),
-            min_gesture_score=float(pred_cfg.get("confidence_threshold", 0.45)),
-        )
-        roi_cfg = gesture_cfg.get("roi", {})
-        self.roi_cfg = roi_cfg if bool(roi_cfg.get("enabled", True)) else None
+        em_cfg = gesture_cfg.get("emergency", {})
+        self.emergency_mode = str(em_cfg.get("mode", "wave")).lower()
+        if self.emergency_mode == "wave":
+            self.gesture_recognizer = None
+            self.roi_cfg = None
+            log.info("Cầu cứu bằng tay: chế độ vẫy tay qua lại / lên xuống (>= %d nhịp, YOLO Pose).", int(em_cfg.get("wave_min_swings", 3)))
+        else:
+            mp_cfg = gesture_cfg.get("mediapipe", {})
+            pred_cfg = gesture_cfg.get("prediction", {})
+            self.gesture_recognizer = GestureRecognizerWrapper(
+                model_path=str(mp_cfg.get("recognizer_model_path", "models/hand_gesture/gesture_recognizer.task")),
+                num_hands=int(mp_cfg.get("num_hands", 2)),
+                min_detection_confidence=float(mp_cfg.get("min_hand_detection_confidence", 0.35)),
+                min_presence_confidence=float(mp_cfg.get("min_hand_presence_confidence", 0.35)),
+                min_tracking_confidence=float(mp_cfg.get("min_tracking_confidence", 0.35)),
+                min_gesture_score=float(pred_cfg.get("confidence_threshold", 0.45)),
+            )
+            roi_cfg = gesture_cfg.get("roi", {})
+            self.roi_cfg = roi_cfg if bool(roi_cfg.get("enabled", True)) else None
 
     @staticmethod
     def _load_fall_classifier(fall_cfg: dict[str, Any], min_conf: float, device: str):
@@ -268,6 +276,13 @@ class PcvsCameraEngine:
         smooth_cfg = models.gesture_cfg.get("smoothing", {})
         self._smooth_win = int(smooth_cfg.get("window_size", 3))
         self._hand_grace = float(em_cfg.get("max_gap_seconds", 0.5))
+        self.wave_detector = WaveHelpDetector(
+            window_seconds=float(em_cfg.get("wave_window_seconds", 3.0)),
+            min_swings=int(em_cfg.get("wave_min_swings", 3)),
+            min_swing_ratio=float(em_cfg.get("wave_min_swing_ratio", 0.20)),
+            min_amplitude=float(em_cfg.get("wave_min_amplitude", 0.35)),
+            min_keypoint_confidence=models.min_kp_conf,
+        )
         self.em_monitor = EmergencyGestureMonitor(
             emergency_labels=em_cfg.get("labels", ["OPEN_PALM"]),
             hold_seconds=float(em_cfg.get("hold_seconds", 1.5)),
@@ -413,6 +428,34 @@ class PcvsCameraEngine:
         timestamp: float,
     ) -> list[PcvsAlert]:
         cooldown = float(self.settings.get("waveCooldownSeconds", 30.0))
+        if self.models.emergency_mode == "wave" or self.models.gesture_recognizer is None:
+            alerts: list[PcvsAlert] = []
+            for p in persons:
+                st = self.wave_detector.update(p.track_id, p.keypoints, p.bbox, timestamp)
+                if st.triggered:
+                    last_t = self._last_wave_alert.get(p.track_id, -1e9)
+                    if (timestamp - last_t) >= cooldown:
+                        self._last_wave_alert[p.track_id] = timestamp
+                        alerts.append(
+                            PcvsAlert(
+                                confidence=st.confidence,
+                                severity="high",
+                                inactive_seconds=0.5,
+                                reason="wave_help",
+                                features={
+                                    "kind": "wave",
+                                    "gesture": "WAVE_HELP",
+                                    "hand": st.hand,
+                                    "axis": st.axis,
+                                    "swings": st.swings,
+                                    "amplitude": st.amplitude,
+                                    "person_id": p.track_id,
+                                },
+                            )
+                        )
+            self.wave_detector.prune_stale_tracks(timestamp)
+            return alerts
+
         hands = detect_hands_with_rois(
             self.models.gesture_recognizer,
             raw_bgr,
@@ -681,7 +724,7 @@ def main() -> int:
                 last_beat = time.time()
                 payload = {
                     "node": args.node,
-                    "model": "ensemble_rf_stgcn+google_gesture",
+                    "model": "ensemble_rf_stgcn+wave3" if models.emergency_mode == "wave" else "ensemble_rf_stgcn+google_gesture",
                     "device": models.device,
                     "cameras": [
                         {

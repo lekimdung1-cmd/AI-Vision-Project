@@ -14,6 +14,7 @@ from src.hand_gesture.hand_landmarker import (
     map_google_gesture,
 )
 from src.hand_gesture.normalizer import LandmarkNormalizer
+from src.hand_gesture.wave_detector import WaveHelpDetector, WaveStatus, count_swings
 
 __all__ = [
     "LandmarkNormalizer",
@@ -26,4 +27,7 @@ __all__ = [
     "HandDetection",
     "HandLandmarkerWrapper",
     "map_google_gesture",
+    "WaveHelpDetector",
+    "WaveStatus",
+    "count_swings",
 ]
