@@ -82,6 +82,7 @@ models/**/*.keras
 outputs/annotated_videos/
 outputs/events/*.json
 outputs/events/*.csv
+outputs/events/evidence/
 
 # ── Reports (generated) ──────────────────────────────────────
 reports/**/*.png
