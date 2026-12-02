@@ -82,7 +82,7 @@ gestures:
   
 # ── Prediction Thresholds ────────────────────────────────────
 prediction:
-  confidence_threshold: 0.55    # Nếu max_probability < này → UNKNOWN (phù hợp xác suất mềm của RF)
+  confidence_threshold: 0.45    # Ngưỡng nhận diện cử chỉ (phù hợp Google GestureRecognizer cả góc nghiêng)
   # Giải thích: RF trả về probability cho mỗi class
   # Nếu không class nào > 0.70 → kết quả không chắc chắn → UNKNOWN
   
@@ -113,7 +113,7 @@ emergency:
   enabled: true
   labels: ["OPEN_PALM"]      # Cử chỉ kích hoạt gọi khẩn cấp
   hold_seconds: 1.5          # Phải giữ liên tục >= 1.5s để tránh vẫy tay nhầm
-  min_confidence: 0.55
+  min_confidence: 0.45
   max_gap_seconds: 0.5       # Chịu được chớp mất detect ngắn <= 0.5s mà không reset đồng hồ giữ tay
 
 # ── Far-hand ROI (dò bàn tay xa trên frame gốc độ phân giải cao) ──

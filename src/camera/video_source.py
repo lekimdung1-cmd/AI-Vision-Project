@@ -98,11 +98,15 @@ class VideoSource:
                     break
                 reconnects = 0
                 raw = None
-                if self.target_width and self.target_height and (
-                    frame.shape[1] != int(self.target_width) or frame.shape[0] != int(self.target_height)
-                ):
-                    raw = frame
-                    frame = cv2.resize(frame, (int(self.target_width), int(self.target_height)))
+                if self.target_width and self.target_height:
+                    fh, fw = frame.shape[:2]
+                    scale = min(float(self.target_width) / fw, float(self.target_height) / fh)
+                    if scale < 1.0:
+                        # Giữ nguyên tỷ lệ khung hình (tránh làm méo video dọc 9:16 điện thoại hay 16:9)
+                        new_w = max(2, int(round(fw * scale)) & ~1)
+                        new_h = max(2, int(round(fh * scale)) & ~1)
+                        raw = frame
+                        frame = cv2.resize(frame, (new_w, new_h))
                 ts = (time.monotonic() - start_wall) if self.is_live else (idx / self.fps)
                 yield FramePacket(
                     frame_index=idx,

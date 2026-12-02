@@ -289,14 +289,9 @@ class VisionPipeline:
         video.open()
 
         writer = None
-        if save_video_path is not None:
-            out_path = resolve_path(save_video_path)
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            w = int(frame_cfg.get("resize_width") or video.frame_width or 640)
-            h = int(frame_cfg.get("resize_height") or video.frame_height or 480)
-            writer = cv2.VideoWriter(
-                str(out_path), cv2.VideoWriter_fourcc(*"mp4v"), video.fps, (w, h)
-            )
+        out_video_path = resolve_path(save_video_path) if save_video_path is not None else None
+        if out_video_path is not None:
+            out_video_path.parent.mkdir(parents=True, exist_ok=True)
 
         processed_frames = 0
         fps_ema = 0.0
@@ -308,6 +303,10 @@ class VisionPipeline:
 
                 annotated = pkt.frame.copy()
                 h, w = annotated.shape[:2]
+                if out_video_path is not None and writer is None:
+                    writer = cv2.VideoWriter(
+                        str(out_video_path), cv2.VideoWriter_fourcc(*"mp4v"), video.fps, (w, h)
+                    )
                 raw = pkt.raw_frame if pkt.raw_frame is not None else pkt.frame
 
                 persons = (

@@ -109,10 +109,10 @@ def test_detect_hands_falls_back_when_roi_misses() -> None:
             return []
 
     raw = np.zeros((1080, 1920, 3), dtype=np.uint8)
-    proc = np.zeros((480, 640, 3), dtype=np.uint8)
+    proc = np.zeros((360, 640, 3), dtype=np.uint8)
     person = _Person(1, [260, 100, 380, 400], _person_kps())
     lm = _EmptyRoiLandmarker()
-    hands = detect_hands_with_rois(lm, raw, (480, 640), [person], {"enabled": True}, fallback_frame=proc)
+    hands = detect_hands_with_rois(lm, raw, (360, 640), [person], {"enabled": True}, fallback_frame=proc)
     assert len(hands) == 1
     assert hands[0].person_id == 1 and hands[0].key in (109, 110)
-    assert len(lm.roi_calls) == 2 and lm.full_calls == 1
+    assert lm.full_calls == 1 and len(lm.roi_calls) == 0

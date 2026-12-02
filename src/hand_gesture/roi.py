@@ -147,6 +147,36 @@ class AssignedHand:
     detection: object
 
 
+def _assign_full_frame_dets(
+    dets: list[object], proc_shape: tuple[int, int], persons: list[object]
+) -> list[AssignedHand]:
+    proc_h, proc_w = float(proc_shape[0]), float(proc_shape[1])
+    out: list[AssignedHand] = []
+    for idx, det in enumerate(dets):
+        if persons:
+            wx = float(det.landmarks[0, 0]) * proc_w
+            wy = float(det.landmarks[0, 1]) * proc_h
+            best_pid = int(persons[0].track_id)
+            best_side = LEFT_WRIST
+            best_d2 = float("inf")
+            for p in persons:
+                kp = p.keypoints
+                cx = 0.5 * (float(p.bbox[0]) + float(p.bbox[2]))
+                cy = 0.5 * (float(p.bbox[1]) + float(p.bbox[3]))
+                for side in (LEFT_WRIST, RIGHT_WRIST):
+                    ax = float(kp[side, 0]) if kp[side, 2] >= 0.2 else cx
+                    ay = float(kp[side, 1]) if kp[side, 2] >= 0.2 else cy
+                    d2 = (ax - wx) ** 2 + (ay - wy) ** 2
+                    if d2 < best_d2:
+                        best_d2 = d2
+                        best_pid = int(p.track_id)
+                        best_side = side
+            out.append(AssignedHand(key=best_pid * 100 + best_side, person_id=best_pid, detection=det))
+        else:
+            out.append(AssignedHand(key=-(idx + 1), person_id=idx, detection=det))
+    return out
+
+
 def detect_hands_with_rois(
     landmarker: object,
     raw_frame: np.ndarray,
@@ -155,12 +185,22 @@ def detect_hands_with_rois(
     roi_cfg: dict | None,
     fallback_frame: np.ndarray | None = None,
 ) -> list[AssignedHand]:
-    """Dò bàn tay theo ROI cổ tay trên frame gốc; fallback dò toàn frame khi ROI không thấy."""
+    """Dò toàn frame trước cho bàn tay gần (không cắt cụt ngón, nhanh); nếu không thấy mới cắt ROI cổ tay trên frame gốc cho bàn tay xa 3-6m."""
     raw_h, raw_w = raw_frame.shape[:2]
     cfg = roi_cfg or {}
-    results: list[AssignedHand] = []
 
-    if roi_cfg is not None and persons:
+    # Ưu tiên dò toàn frame trước khi có fallback_frame (tầm gần/trung: 1 lần gọi, không cắt cụt ngón)
+    if roi_cfg is None:
+        fb = fallback_frame if fallback_frame is not None else raw_frame
+        return _assign_full_frame_dets(landmarker.detect(fb), proc_shape, persons)
+
+    use_full_first = bool(cfg.get("fallback_full_frame", True)) and fallback_frame is not None
+    if use_full_first:
+        full_dets = landmarker.detect(fallback_frame)
+        if full_dets:
+            return _assign_full_frame_dets(full_dets, proc_shape, persons)
+
+    if persons:
         sx = raw_w / float(proc_shape[1])
         sy = raw_h / float(proc_shape[0])
         max_persons = int(cfg.get("max_persons", 4))
@@ -171,7 +211,6 @@ def detect_hands_with_rois(
         )[:max_persons]
 
         candidates: list[tuple[float, int, int, object, float, float, float]] = []
-        any_roi = False
         for person in ranked:
             rois = compute_hand_rois(
                 person.keypoints,
@@ -183,7 +222,6 @@ def detect_hands_with_rois(
                 min_keypoint_confidence=float(cfg.get("min_keypoint_confidence", 0.2)),
             )
             for roi in rois:
-                any_roi = True
                 for det in landmarker.detect_in_roi(raw_frame, roi.box):
                     wx = float(det.landmarks[0, 0]) * raw_w
                     wy = float(det.landmarks[0, 1]) * raw_h
@@ -211,31 +249,6 @@ def detect_hands_with_rois(
         if results:
             return results
 
-    if roi_cfg is None or bool(cfg.get("fallback_full_frame", True)):
-        fb = fallback_frame if fallback_frame is not None else raw_frame
-        proc_h, proc_w = float(proc_shape[0]), float(proc_shape[1])
-        for idx, det in enumerate(landmarker.detect(fb)):
-            if persons:
-                wx = float(det.landmarks[0, 0]) * proc_w
-                wy = float(det.landmarks[0, 1]) * proc_h
-                best_pid = int(persons[0].track_id)
-                best_side = LEFT_WRIST
-                best_d2 = float("inf")
-                for p in persons:
-                    kp = p.keypoints
-                    cx = 0.5 * (float(p.bbox[0]) + float(p.bbox[2]))
-                    cy = 0.5 * (float(p.bbox[1]) + float(p.bbox[3]))
-                    for side in (LEFT_WRIST, RIGHT_WRIST):
-                        ax = float(kp[side, 0]) if kp[side, 2] >= 0.2 else cx
-                        ay = float(kp[side, 1]) if kp[side, 2] >= 0.2 else cy
-                        d2 = (ax - wx) ** 2 + (ay - wy) ** 2
-                        if d2 < best_d2:
-                            best_d2 = d2
-                            best_pid = int(p.track_id)
-                            best_side = side
-                results.append(
-                    AssignedHand(key=best_pid * 100 + best_side, person_id=best_pid, detection=det)
-                )
-            else:
-                results.append(AssignedHand(key=-(idx + 1), person_id=idx, detection=det))
-    return results
+    if bool(cfg.get("fallback_full_frame", True)) and not use_full_first:
+        return _assign_full_frame_dets(landmarker.detect(raw_frame), proc_shape, persons)
+    return []
