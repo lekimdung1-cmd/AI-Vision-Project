@@ -104,8 +104,21 @@ def main() -> None:
         metric_res = m3.empty()
         metric_events = m4.empty()
         frame_slot = st.empty()
+        ui_state = {"last_draw": 0.0, "last_events": -1}
 
         def _on_frame(bgr_frame, stats: dict) -> None:
+            import time
+
+            now = time.monotonic()
+            # Giới hạn tốc độ vẽ WebSocket (~10 FPS) để không làm chậm pipeline xử lý video
+            if (
+                stats["frame_index"] > 1
+                and stats["events_count"] == ui_state["last_events"]
+                and (now - ui_state["last_draw"]) < 0.10
+            ):
+                return
+            ui_state["last_draw"] = now
+            ui_state["last_events"] = stats["events_count"]
             rgb = cv2.cvtColor(bgr_frame, cv2.COLOR_BGR2RGB)
             frame_slot.image(rgb, channels="RGB", width="stretch")
             metric_frames.metric("Frames", stats["frame_index"])

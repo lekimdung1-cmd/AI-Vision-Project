@@ -492,24 +492,36 @@ class VisionPipeline:
 
         src_frame = raw_frame if raw_frame is not None else frame
         hands = detect_hands_with_rois(
-            self._hand_landmarker, src_frame, frame.shape[:2], persons or [], self._roi_cfg
+            self._hand_landmarker,
+            src_frame,
+            frame.shape[:2],
+            persons or [],
+            self._roi_cfg,
+            fallback_frame=frame,
         )
 
         seen_keys = {h.key for h in hands}
+        seen_pids = {h.person_id for h in hands}
         for key in list(self._hand_smoothers):
             if key not in seen_keys and (timestamp - self._hand_last_seen.get(key, 0.0)) > self._hand_grace_seconds:
                 del self._hand_smoothers[key]
                 self._hand_conf_hist.pop(key, None)
                 self._hand_last_seen.pop(key, None)
-                if self._emergency_monitor is not None:
-                    self._emergency_monitor.reset(key)
+
+        if self._emergency_monitor is not None:
+            for pid in list(self._emergency_monitor._hold_start):
+                if pid not in seen_pids and (timestamp - self._hand_last_seen.get(pid, 0.0)) > self._hand_grace_seconds:
+                    self._emergency_monitor.reset(pid)
 
         raw_h, raw_w = src_frame.shape[:2]
         iso_scale = float(max(raw_w, raw_h, 1))
-        for row, assigned in enumerate(hands):
+        per_person_best: dict[int, tuple[str, float, Any]] = {}
+        hand_preds: list[tuple[int, int, str, float, Any]] = []
+        for assigned in hands:
             hand = assigned.detection
             key, idx = assigned.key, assigned.person_id
             self._hand_last_seen[key] = timestamp
+            self._hand_last_seen[idx] = timestamp
             _draw_hand_landmarks(frame, hand.landmarks)
 
             # Đưa (x, y) về tỷ lệ pixel vuông 1:1 để tránh méo hình trên cam 16:9 / điện thoại dọc 9:16
@@ -521,16 +533,29 @@ class VisionPipeline:
             smoother = self._hand_smoothers.setdefault(key, TemporalSmoother(self._smoothing_window))
             label = smoother.update(raw_pred.label)
             conf_buf = self._hand_conf_hist.setdefault(key, deque(maxlen=self._smoothing_window))
-            conf_buf.append(float(raw_pred.confidence))
-            confidence = float(sum(conf_buf) / len(conf_buf))
-            triggered, held = False, 0.0
-            if self._emergency_monitor is not None:
-                triggered, held = self._emergency_monitor.update(key, label, confidence, timestamp)
+            if raw_pred.label == label:
+                conf_buf.append(float(raw_pred.confidence))
+            confidence = float(sum(conf_buf) / len(conf_buf)) if conf_buf else float(raw_pred.confidence)
+            hand_preds.append((key, idx, label, confidence, hand))
 
+            em_labels = self._emergency_monitor.emergency_labels if self._emergency_monitor else set()
+            prev = per_person_best.get(idx)
+            is_em = label in em_labels
+            if prev is None or (is_em and prev[0] not in em_labels) or (is_em == (prev[0] in em_labels) and confidence > prev[1]):
+                per_person_best[idx] = (label, confidence, hand)
+
+        person_em_state: dict[int, tuple[bool, float]] = {}
+        if self._emergency_monitor is not None:
+            for idx, (label, confidence, _) in per_person_best.items():
+                person_em_state[idx] = self._emergency_monitor.update(idx, label, confidence, timestamp)
+
+        for row, (_, idx, label, confidence, _) in enumerate(hand_preds):
+            triggered, held = person_em_state.get(idx, (False, 0.0))
+            is_em_label = self._emergency_monitor is not None and label in self._emergency_monitor.emergency_labels
             text = f"ID:{idx} {label} ({confidence:.2f})"
-            if self._emergency_monitor is not None and held > 0.0:
+            if is_em_label and held > 0.0:
                 text += f" HOLD:{held:.1f}/{self._emergency_monitor.hold_seconds:.1f}s"
-            text_color = (0, 0, 255) if triggered else (255, 200, 0)
+            text_color = (0, 0, 255) if (triggered and is_em_label) else (255, 200, 0)
             cv2.putText(
                 frame,
                 text,
@@ -541,6 +566,8 @@ class VisionPipeline:
                 2,
             )
 
+        for idx, (label, confidence, hand) in per_person_best.items():
+            triggered, held = person_em_state.get(idx, (False, 0.0))
             if triggered and self.alert_manager.can_trigger("EMERGENCY_GESTURE", person_id=idx):
                 evidence_path = None
                 if self._save_evidence:

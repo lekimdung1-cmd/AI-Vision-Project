@@ -153,8 +153,9 @@ def detect_hands_with_rois(
     proc_shape: tuple[int, int],
     persons: list[object],
     roi_cfg: dict | None,
+    fallback_frame: np.ndarray | None = None,
 ) -> list[AssignedHand]:
-    """Dò bàn tay theo ROI cổ tay trên frame gốc; fallback dò toàn frame khi không có người."""
+    """Dò bàn tay theo ROI cổ tay trên frame gốc; fallback dò toàn frame khi ROI không thấy."""
     raw_h, raw_w = raw_frame.shape[:2]
     cfg = roi_cfg or {}
     results: list[AssignedHand] = []
@@ -211,6 +212,30 @@ def detect_hands_with_rois(
             return results
 
     if roi_cfg is None or bool(cfg.get("fallback_full_frame", True)):
-        for idx, det in enumerate(landmarker.detect(raw_frame)):
-            results.append(AssignedHand(key=-(idx + 1), person_id=idx, detection=det))
+        fb = fallback_frame if fallback_frame is not None else raw_frame
+        proc_h, proc_w = float(proc_shape[0]), float(proc_shape[1])
+        for idx, det in enumerate(landmarker.detect(fb)):
+            if persons:
+                wx = float(det.landmarks[0, 0]) * proc_w
+                wy = float(det.landmarks[0, 1]) * proc_h
+                best_pid = int(persons[0].track_id)
+                best_side = LEFT_WRIST
+                best_d2 = float("inf")
+                for p in persons:
+                    kp = p.keypoints
+                    cx = 0.5 * (float(p.bbox[0]) + float(p.bbox[2]))
+                    cy = 0.5 * (float(p.bbox[1]) + float(p.bbox[3]))
+                    for side in (LEFT_WRIST, RIGHT_WRIST):
+                        ax = float(kp[side, 0]) if kp[side, 2] >= 0.2 else cx
+                        ay = float(kp[side, 1]) if kp[side, 2] >= 0.2 else cy
+                        d2 = (ax - wx) ** 2 + (ay - wy) ** 2
+                        if d2 < best_d2:
+                            best_d2 = d2
+                            best_pid = int(p.track_id)
+                            best_side = side
+                results.append(
+                    AssignedHand(key=best_pid * 100 + best_side, person_id=best_pid, detection=det)
+                )
+            else:
+                results.append(AssignedHand(key=-(idx + 1), person_id=idx, detection=det))
     return results

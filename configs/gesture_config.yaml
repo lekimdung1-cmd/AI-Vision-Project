@@ -88,7 +88,7 @@ prediction:
 # ── Temporal Smoothing ───────────────────────────────────────
 smoothing:
   enabled: true
-  window_size: 5             # Số frames để vote
+  window_size: 3             # Giảm độ trễ khởi động cử chỉ khẩn cấp nhưng vẫn lọc nhiễu 1 frame
   method: "majority_vote"    # majority_vote | probability_average
   # majority_vote: Class nào xuất hiện nhiều nhất trong N frames → winner
   # probability_average: Average probabilities qua N frames → chọn max
