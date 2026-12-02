@@ -61,12 +61,19 @@ def main() -> None:
             tmp_dir = Path(tempfile.gettempdir()) / "ai_vision_uploads"
             tmp_dir.mkdir(parents=True, exist_ok=True)
             tmp_file = tmp_dir / uploaded.name
-            tmp_file.write_bytes(uploaded.read())
+            data = uploaded.getvalue()
+            if data:
+                tmp_file.write_bytes(data)
             input_source = str(tmp_file)
     else:
-        input_source = st.text_input(
-            "Nhập số webcam (0), RTSP URL (rtsp://...) hoặc đường dẫn file video", value="0"
-        ).strip()
+        input_source = (
+            st.text_input(
+                "Nhập số webcam (0), RTSP URL (rtsp://...) hoặc đường dẫn file video", value="0"
+            )
+            .strip()
+            .strip('"')
+            .strip("'")
+        )
 
     btn_col1, btn_col2 = st.columns([1, 1])
     start_clicked = btn_col1.button(
@@ -89,6 +96,8 @@ def main() -> None:
         is_live = _is_live_source(input_source)
         out_video = Path("outputs/annotated_videos/ui_result.mp4") if (save_output or not is_live) else None
 
+        status_slot = st.empty()
+        status_slot.info("Đang nạp mô hình và mở nguồn video...")
         m1, m2, m3, m4 = st.columns(4)
         metric_frames = m1.empty()
         metric_fps = m2.empty()
@@ -98,7 +107,7 @@ def main() -> None:
 
         def _on_frame(bgr_frame, stats: dict) -> None:
             rgb = cv2.cvtColor(bgr_frame, cv2.COLOR_BGR2RGB)
-            frame_slot.image(rgb, channels="RGB", use_container_width=True)
+            frame_slot.image(rgb, channels="RGB", width="stretch")
             metric_frames.metric("Frames", stats["frame_index"])
             metric_fps.metric("FPS", stats["fps"])
             metric_res.metric("Độ phân giải gốc", stats["raw_size"])
@@ -106,6 +115,7 @@ def main() -> None:
 
         try:
             pipeline = VisionPipeline(mode=mode)
+            status_slot.info("Đang chạy phân tích...")
             summary = pipeline.run(
                 source=input_source,
                 display=False,
@@ -115,8 +125,15 @@ def main() -> None:
             )
             st.session_state["last_summary"] = summary
             st.session_state["last_video"] = str(out_video) if out_video and out_video.exists() else None
+            status_slot.success(
+                f"Hoàn tất: đã xử lý {summary['processed_frames']} frames, phát hiện {summary['events_count']} cảnh báo."
+            )
         except Exception as exc:
-            st.error(f"Lỗi khi chạy pipeline: {exc}")
+            import traceback
+
+            traceback.print_exc()
+            status_slot.error(f"Lỗi khi chạy pipeline: {exc}")
+            st.exception(exc)
         finally:
             st.session_state["running"] = False
 
@@ -127,7 +144,7 @@ def main() -> None:
             events_data = json.loads(events_file.read_text(encoding="utf-8"))
             st.subheader(f"Danh sách sự kiện ({len(events_data)})")
             if events_data:
-                st.dataframe(events_data, use_container_width=True)
+                st.dataframe(events_data, width="stretch")
                 ev_imgs = [
                     ev["evidence_path"]
                     for ev in events_data[-6:]
@@ -137,7 +154,7 @@ def main() -> None:
                     st.subheader("Ảnh minh chứng gần nhất")
                     cols = st.columns(min(3, len(ev_imgs)))
                     for i, img_p in enumerate(ev_imgs):
-                        cols[i % len(cols)].image(img_p, caption=Path(img_p).name, use_container_width=True)
+                        cols[i % len(cols)].image(img_p, caption=Path(img_p).name, width="stretch")
             else:
                 st.info("Không phát hiện sự kiện cảnh báo nào.")
             dl1, dl2 = st.columns(2)
